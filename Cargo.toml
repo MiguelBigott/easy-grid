@@ -1,0 +1,14 @@
+[package]
+name = "easy_grid"
+version = "1.0.0"
+edition = "2024"
+
+[dependencies]
+arboard = { version = "3.7.0", default-features = false, features = ["image-data"] }
+eframe = "0.38.0"
+image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff", "rayon"] }
+rayon = "1.12.0"
+rfd = "0.18.0"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }

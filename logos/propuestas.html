@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Easy Grid · propuestas de logo</title>
+<style>
+@font-face { font-family: "Inter"; src: url("../../codex/web/fonts/inter-latin-400-normal.woff2") format("woff2"); font-weight: 400; }
+@font-face { font-family: "Inter"; src: url("../../codex/web/fonts/inter-latin-500-normal.woff2") format("woff2"); font-weight: 500; }
+@font-face { font-family: "Inter"; src: url("../../codex/web/fonts/inter-latin-600-normal.woff2") format("woff2"); font-weight: 600; }
+:root {
+  --fondo: #000; --fondo-2: #1c1c1e; --relleno: rgba(118,118,128,.24);
+  --texto: #fff; --texto-2: rgba(235,235,245,.6); --texto-3: #8e8e93;
+  --naranja: #ff9f0a; --linea: #38383a;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--fondo); color: var(--texto); font-family: "Inter", "Segoe UI", system-ui, sans-serif; -webkit-font-smoothing: antialiased; }
+main { max-width: 1320px; margin: 0 auto; padding: 48px 40px 64px; }
+h1 { font-size: 28px; font-weight: 600; margin: 0 0 6px; letter-spacing: -.01em; }
+.intro { color: var(--texto-2); font-size: 15px; line-height: 1.5; margin: 0 0 40px; max-width: 64ch; }
+.propuestas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px; }
+.propuesta { display: flex; flex-direction: column; gap: 20px; }
+.grande { background: var(--fondo-2); border-radius: 22px; display: grid; place-items: center; padding: 36px 0; }
+.grande img { width: 220px; height: 220px; display: block; }
+.propuesta h2 { font-size: 20px; font-weight: 600; margin: 0; }
+.propuesta p { margin: 6px 0 0; color: var(--texto-2); font-size: 14px; line-height: 1.5; }
+.chicos { display: flex; align-items: center; gap: 14px; color: var(--texto-3); font-size: 12px; }
+.chicos img { display: block; }
+
+/* Tarjeta copiada de la tienda de Codex */
+.tarjeta { background: var(--fondo-2); border-radius: 22px; padding: 28px 26px 24px; display: flex; flex-direction: column; gap: 22px; }
+.cabeza { display: flex; gap: 18px; align-items: center; position: relative; }
+.cabeza img { width: 68px; height: 68px; display: block; }
+.cabeza b { display: block; font-size: 26px; font-weight: 600; letter-spacing: -.015em; }
+.cabeza span { color: var(--texto-3); font-size: 15px; }
+.cabeza .gh { position: absolute; right: 0; top: 2px; color: var(--texto-3); font-size: 14px; }
+.desc { color: var(--texto-2); font-size: 17px; margin: 0; }
+.pie { display: flex; align-items: center; gap: 14px; }
+.instalar { background: var(--naranja); color: #1d1d1f; border: 0; border-radius: 999px; padding: 10px 22px; font: 500 17px "Inter", sans-serif; }
+.detalles { font-weight: 600; font-size: 17px; white-space: nowrap; }
+.version, .instalar { white-space: nowrap; }
+.version { margin-left: auto; text-align: right; color: var(--texto-3); font-size: 15px; line-height: 1.3; }
+.mas { width: 38px; height: 38px; border-radius: 50%; background: var(--relleno); display: grid; place-items: center; color: var(--texto-2); letter-spacing: 1px; }
+
+@media (max-width: 1000px) { .propuestas { grid-template-columns: 1fr; max-width: 460px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>Easy Grid: tres propuestas de logo</h1>
+  <p class="intro">Hechas con el mismo sistema que tus otros íconos de Codex: cuadro de tinta, objeto en pergamino, un detalle en oro y el marcapáginas rojo. Abajo de cada una, cómo se vería en la tienda y a 32 y 16 px.</p>
+
+  <div class="propuestas">
+    <section class="propuesta">
+      <div class="grande"><img src="a-lamina.svg" alt="Propuesta A: Lámina"></div>
+      <div>
+        <h2>A · Lámina</h2>
+        <p>Una hoja de pergamino partida en mosaico. Los cortes de tinta son el espaciado del collage y la celda de oro es la foto destacada.</p>
+      </div>
+      <div class="tarjeta">
+        <div class="cabeza"><img src="a-lamina.svg" alt=""><div><b>Easy Grid</b><span>Disponible para instalar</span></div><span class="gh">GitHub ↗</span></div>
+        <p class="desc">Collages de fotos y recortes</p>
+        <div class="pie"><button class="instalar">Instalar</button><span class="detalles">Detalles ›</span><span class="version">1.0.0<br>8 dic 2026</span><span class="mas">•••</span></div>
+      </div>
+      <div class="chicos"><img src="a-lamina.svg" width="32" height="32" alt=""><img src="a-lamina.svg" width="16" height="16" alt=""><span>32 y 16 px</span></div>
+    </section>
+
+    <section class="propuesta">
+      <div class="grande"><img src="b-teselas.svg" alt="Propuesta B: Teselas"></div>
+      <div>
+        <h2>B · Teselas</h2>
+        <p>Tres piezas en su sitio y la cuarta, de oro, levantada justo antes de encajar. Cuenta lo que hace la app: pegas una foto y se acomoda sola.</p>
+      </div>
+      <div class="tarjeta">
+        <div class="cabeza"><img src="b-teselas.svg" alt=""><div><b>Easy Grid</b><span>Disponible para instalar</span></div><span class="gh">GitHub ↗</span></div>
+        <p class="desc">Collages de fotos y recortes</p>
+        <div class="pie"><button class="instalar">Instalar</button><span class="detalles">Detalles ›</span><span class="version">1.0.0<br>8 dic 2026</span><span class="mas">•••</span></div>
+      </div>
+      <div class="chicos"><img src="b-teselas.svg" width="32" height="32" alt=""><img src="b-teselas.svg" width="16" height="16" alt=""><span>32 y 16 px</span></div>
+    </section>
+
+    <section class="propuesta">
+      <div class="grande"><img src="c-album.svg" alt="Propuesta C: Álbum"></div>
+      <div>
+        <h2>C · Álbum</h2>
+        <p>El códice de Codex, abierto, con las fotos montadas en sus páginas y el marcapáginas en el lomo. Es la que más emparienta con el logo de Codex.</p>
+      </div>
+      <div class="tarjeta">
+        <div class="cabeza"><img src="c-album.svg" alt=""><div><b>Easy Grid</b><span>Disponible para instalar</span></div><span class="gh">GitHub ↗</span></div>
+        <p class="desc">Collages de fotos y recortes</p>
+        <div class="pie"><button class="instalar">Instalar</button><span class="detalles">Detalles ›</span><span class="version">1.0.0<br>8 dic 2026</span><span class="mas">•••</span></div>
+      </div>
+      <div class="chicos"><img src="c-album.svg" width="32" height="32" alt=""><img src="c-album.svg" width="16" height="16" alt=""><span>32 y 16 px</span></div>
+    </section>
+  </div>
+</main>
+</body>
+</html>
