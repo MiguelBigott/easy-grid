@@ -7,7 +7,8 @@
 #   logos\logo.svg        logo normal (desde 36 px)
 #   logos\logo-chico.svg  versión simplificada para 16-32 px: piezas más grandes, sin el hueco punteado
 #   assets\logo.png       256 px, para el README, el catálogo de Codex y el ícono de la ventana
-#   assets\app.ico        ícono del .exe (lo incrusta build.rs)
+#   assets\app.ico        ícono del .exe (lo incrusta build.rs) y del instalador
+#   instalador\lateral.bmp  imagen lateral del instalador
 # Requiere Microsoft Edge (dibuja el SVG). No usa Python ni Pillow.
 
 $ErrorActionPreference = "Stop"
@@ -132,5 +133,36 @@ try {
     [IO.File]::WriteAllBytes((Join-Path $assets "app.ico"), $ms.ToArray())
 } finally {
     $normal.Dispose(); $chico.Dispose()
+}
+
+# Imagen lateral del instalador (al doble de tamaño, para pantallas con escala), como la de
+# ClipVault: el logo y el nombre sobre la tinta, con «Grid» en rojo de rúbrica.
+$inter = Join-Path (Split-Path $raiz -Parent) "codex\web\fonts\inter-latin-600-normal.woff2"
+$fuente = if (Test-Path $inter) { "src: url(`"file:///$($inter -replace '\\', '/')`");" } else { "src: local(`"Segoe UI Semibold`");" }
+$logoUrl = "file:///" + ((Join-Path $assets "logo.png") -replace "\\", "/")
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("easygrid-lateral-" + [guid]::NewGuid())
+New-Item -ItemType Directory $tmp | Out-Null
+try {
+    $html = Join-Path $tmp "lateral.html"
+    $png = Join-Path $tmp "lateral.png"
+    Set-Content $html @"
+<html><head><style>
+@font-face { font-family: Titulo; $fuente font-weight: 600; }
+html, body { margin: 0; width: 328px; height: 628px; overflow: hidden; background: $TINTA; }
+body { display: flex; flex-direction: column; align-items: center; color: $PERGAMINO; }
+img { width: 200px; height: 200px; margin-top: 150px; }
+h1 { margin: 30px 0 0; font-family: Titulo, "Segoe UI", sans-serif; font-weight: 600; font-size: 46px; letter-spacing: -.03em; }
+h1 span { color: $RUBRICA; }
+</style></head><body><img src="$logoUrl"><h1>Easy <span>Grid</span></h1></body></html>
+"@ -Encoding UTF8
+    & $edge --headless --disable-gpu --hide-scrollbars --allow-file-access-from-files "--user-data-dir=$tmp\perfil" `
+        "--window-size=328,628" "--virtual-time-budget=3000" "--screenshot=$png" ("file:///" + ($html -replace "\\", "/")) 2>&1 | Out-Null
+    for ($i = 0; $i -lt 50 -and -not (Test-Path $png); $i++) { Start-Sleep -Milliseconds 100 }
+    $img = [System.Drawing.Image]::FromFile($png)
+    $bmp = New-Object System.Drawing.Bitmap $img.Width, $img.Height, ([System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
+    $g = [System.Drawing.Graphics]::FromImage($bmp); $g.DrawImage($img, 0, 0, $img.Width, $img.Height); $g.Dispose(); $img.Dispose()
+    $bmp.Save((Join-Path $raiz "instalador\lateral.bmp"), [System.Drawing.Imaging.ImageFormat]::Bmp); $bmp.Dispose()
+} finally {
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }
 Write-Output "logo generado"

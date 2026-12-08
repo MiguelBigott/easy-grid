@@ -12,3 +12,7 @@ rfd = "0.18.0"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }
+
+# El .exe sin símbolos de depuración pesa una fracción; no cambia en nada cómo funciona.
+[profile.release]
+strip = true

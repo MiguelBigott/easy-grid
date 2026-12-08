@@ -4,6 +4,15 @@ Creador de collages de escritorio, escrito 100 % en Rust (egui/eframe), inspirad
 facilidad de Instagram Layout pero **sin límite de fotos ni de formatos**: verticales,
 horizontales, cuadradas o panorámicas, todas juntas.
 
+## Instalación
+
+Desde [Codex](https://github.com/MiguelBigott/codex), en la sección Codex: **Instalar**. Codex
+la descarga, verifica su suma SHA-256 y te avisa de las versiones nuevas.
+
+También puedes descargar `EasyGrid-Setup-<versión>.exe` desde [Releases](../../releases/latest)
+y ejecutarlo. Se instala en `C:\Program Files\Easy Grid` (o en `C:\Program Files\Codex\Easy Grid`
+desde Codex) y ofrece crear un acceso directo en el escritorio.
+
 ## Qué hace
 
 - **Añade fotos sin límite**: botón *Añadir fotos* o arrastra archivos/carpetas a la ventana.
@@ -93,6 +102,15 @@ Requiere Rust (toolchain `stable-x86_64-pc-windows-gnu`) y MinGW-w64 (WinLibs). 
 El ejecutable optimizado queda en `target\release\easy_grid.exe` y se puede copiar a
 cualquier carpeta.
 
+Para armar el instalador (requiere además [NSIS](https://nsis.sourceforge.io)):
+
+```powershell
+.\instalador\compilar.ps1
+```
+
+Deja en `dist\` `EasyGrid.exe`, `EasyGrid-Setup-<versión>.exe`, las licencias y
+`SHA256SUMS.txt`, que son los archivos de cada release. La versión se toma de `Cargo.toml`.
+
 ## Estructura
 
 | Archivo | Qué contiene |
@@ -105,6 +123,7 @@ cualquier carpeta.
 | `src/motion.rs` | Duraciones y curvas de las animaciones; respeta *Mostrar animaciones* de Windows |
 | `src/perf.rs` | Registro de tiempos por cuadro (`EASYGRID_PERF=1`) |
 | `build.rs` | Incrusta `assets/app.ico` en el .exe con `windres` |
+| `instalador/` | Instalador NSIS, imagen lateral y `compilar.ps1` |
 | `logos/` | Logo en SVG, su generador y las propuestas que se descartaron |
 | `src/theme.rs`  | Paleta clara/oscura, letra y estilo de egui |
 | `src/widgets.rs`| Controles estilo Apple: íconos, píldoras, segmentado, interruptor, deslizador, semáforo |
