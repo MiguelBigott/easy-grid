@@ -3,6 +3,11 @@
 Todas las versiones siguen [Versionado Semántico](https://semver.org/lang/es/). Cada una tiene su
 etiqueta `vX.Y.Z` y su página en [Releases](../../releases).
 
+## [1.1.1] - 2026-12-08
+
+### Cambiado
+- Modo claro con más jerarquía: el collage se apoya en una mesa de trabajo gris en vez de perderse sobre el blanco, la barra y el panel izquierdo comparten tono, la sombra del collage se nota y los textos de ayuda tienen más contraste.
+
 ## [1.1.0] - 2026-12-08
 
 ### Agregado

@@ -15,6 +15,9 @@ pub struct Palette {
     pub surface: Color32,
     /// barra lateral
     pub sidebar: Color32,
+    /// mesa de trabajo bajo el collage: más oscura que los paneles para que
+    /// el lienzo (a menudo blanco) se despegue
+    pub stage: Color32,
     /// líneas finas
     pub line: Color32,
     pub line_strong: Color32,
@@ -43,15 +46,17 @@ pub struct Palette {
 pub const LIGHT: Palette = Palette {
     dark: false,
     bg: Color32::from_rgb(0xff, 0xff, 0xff),
-    surface: Color32::from_rgb(0xf5, 0xf5, 0xf7),
-    sidebar: Color32::from_rgb(0xf2, 0xf1, 0xf6),
+    surface: Color32::from_rgb(0xf2, 0xf2, 0xf5),
+    sidebar: Color32::from_rgb(0xf7, 0xf7, 0xf9),
+    stage: Color32::from_rgb(0xe3, 0xe3, 0xe8),
     line: Color32::from_rgb(0xe5, 0xe5, 0xea),
     line_strong: Color32::from_rgb(0xd2, 0xd2, 0xd7),
     fill: Color32::from_rgb(0xe8, 0xe8, 0xed),
     fill_hover: Color32::from_rgb(0xde, 0xde, 0xe4),
     text: Color32::from_rgb(0x1d, 0x1d, 0x1f),
     text2: Color32::from_rgb(0x6e, 0x6e, 0x73),
-    text3: Color32::from_rgb(0x86, 0x86, 0x8b),
+    // 4,5:1 sobre blanco y sobre la barra lateral, para que las ayudas se lean
+    text3: Color32::from_rgb(0x74, 0x74, 0x7a),
     blue: Color32::from_rgb(0x00, 0x71, 0xe3),
     blue_hover: Color32::from_rgb(0x00, 0x77, 0xed),
     blue_text: Color32::from_rgb(0x00, 0x66, 0xcc),
@@ -59,8 +64,8 @@ pub const LIGHT: Palette = Palette {
     red: Color32::from_rgb(0xd7, 0x00, 0x15),
     segment_on: Color32::from_rgb(0xff, 0xff, 0xff),
     menu: Color32::from_rgb(0xfb, 0xfb, 0xfd),
-    switch_off: Color32::from_rgb(0xe3, 0xe3, 0xe8),
-    bar: Color32::from_rgb(0xfb, 0xfb, 0xfd),
+    switch_off: Color32::from_rgb(0xdc, 0xdc, 0xe1),
+    bar: Color32::from_rgb(0xf7, 0xf7, 0xf9),
 };
 
 pub const DARK: Palette = Palette {
@@ -68,6 +73,7 @@ pub const DARK: Palette = Palette {
     bg: Color32::from_rgb(0x00, 0x00, 0x00),
     surface: Color32::from_rgb(0x1c, 0x1c, 0x1e),
     sidebar: Color32::from_rgb(0x1c, 0x1c, 0x1e),
+    stage: Color32::from_rgb(0x00, 0x00, 0x00),
     line: Color32::from_rgb(0x38, 0x38, 0x3a),
     line_strong: Color32::from_rgb(0x48, 0x48, 0x4a),
     // rgba(118,118,128,.24) y .36 ya mezclados sobre #1c1c1e
@@ -101,7 +107,11 @@ impl Palette {
 
     /// Sombra suave de una tarjeta al pasar el mouse / del lienzo.
     pub fn card_shadow(&self) -> Shadow {
-        Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(if self.dark { 90 } else { 22 }) }
+        if self.dark {
+            Shadow { offset: [0, 6], blur: 24, spread: 0, color: Color32::from_black_alpha(90) }
+        } else {
+            Shadow { offset: [0, 8], blur: 28, spread: 0, color: Color32::from_black_alpha(30) }
+        }
     }
 }
 

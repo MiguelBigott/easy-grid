@@ -1447,8 +1447,7 @@ impl EasyGrid {
         let p = self.palette();
         let ctx = ui.ctx().clone();
         let area = ui.available_rect_before_wrap();
-        let area_fill = if p.dark { p.bg } else { p.surface };
-        ui.painter().rect_filled(area, 0.0, area_fill);
+        ui.painter().rect_filled(area, 0.0, p.stage);
 
         if self.photos.is_empty() && self.template.is_none() {
             if self.pending() > 0 {
@@ -1750,7 +1749,7 @@ impl eframe::App for EasyGrid {
 
         // líneas finas entre paneles
         let screen = ctx.content_rect();
-        let line = Stroke::new(1.0, p.text.gamma_multiply(if p.dark { 0.14 } else { 0.08 }));
+        let line = Stroke::new(1.0, p.text.gamma_multiply(if p.dark { 0.14 } else { 0.11 }));
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("lineas")));
         painter.vline(screen.left() + 214.0, (screen.top() + BAR_HEIGHT)..=screen.bottom(), line);
         painter.vline(screen.right() - 304.0, (screen.top() + BAR_HEIGHT)..=screen.bottom(), line);
