@@ -8,6 +8,7 @@ mod motion;
 mod perf;
 mod photo;
 mod settings;
+mod templates;
 mod theme;
 mod widgets;
 

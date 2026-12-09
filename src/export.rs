@@ -27,6 +27,29 @@ pub struct ExportJob {
     pub output: PathBuf,
 }
 
+/// Lado más largo de la imagen final como máximo (8192 px: unos 67 megapíxeles).
+/// Más grande agotaría la memoria y el portapapeles sin que se note en pantalla.
+pub const MAX_SIDE: f32 = 8192.0;
+/// Ancho mínimo, aunque las fotos sean chicas.
+pub const MIN_WIDTH: f32 = 1080.0;
+
+/// Ancho de máxima calidad: aquel en el que ninguna foto se achica. La foto con más
+/// detalle para su espacio queda píxel por píxel y las demás nunca pierden resolución.
+/// `sources` son el tamaño de cada foto ya girada y su encuadre.
+pub fn max_quality_width(sources: &[((u32, u32), Framing)], cells: &[Cell], canvas_aspect: f32) -> u32 {
+    let mut width = MIN_WIDTH;
+    for (((pw, ph), framing), c) in sources.iter().zip(cells) {
+        if c.w <= 1e-6 || c.h <= 1e-6 || *pw == 0 || *ph == 0 {
+            continue;
+        }
+        let win = framing.window(*pw as f32 / *ph as f32, c.aspect());
+        let visible = (win[2] - win[0]) * *pw as f32;
+        width = width.max(visible / c.w);
+    }
+    let cap = if canvas_aspect >= 1.0 { MAX_SIDE } else { MAX_SIDE * canvas_aspect };
+    width.min(cap).round().max(16.0) as u32
+}
+
 /// Renderiza y guarda. `done` cuenta fotos ya procesadas.
 pub fn run(job: ExportJob, done: Arc<AtomicUsize>) -> Result<PathBuf, String> {
     let canvas = render(&job, &done)?;
@@ -181,6 +204,75 @@ mod tests {
         canvas.put_pixel(0, 0, Rgba([255, 0, 0, 255]));
         save(&canvas, &dir.join("t.jpg")).unwrap();
     }
+
+    #[test]
+    fn max_quality_never_shrinks_a_photo() {
+        let full = Framing::default();
+        // dos fotos de 4000 × 3000 lado a lado: 8000 px de ancho, cada una píxel por píxel
+        let cells = [Cell { x: 0.0, y: 0.0, w: 0.5, h: 0.375 }, Cell { x: 0.5, y: 0.0, w: 0.5, h: 0.375 }];
+        let sources = [((4000, 3000), full), ((4000, 3000), full)];
+        assert_eq!(max_quality_width(&sources, &cells, 1.0 / 0.375), 8000);
+        // con zoom ×2 se ve la mitad de la foto: alcanza con la mitad del ancho
+        let zoomed = Framing { zoom: 2.0, ..full };
+        assert_eq!(max_quality_width(&[((4000, 3000), zoomed); 2], &cells, 1.0 / 0.375), 4000);
+        // fotos chicas: nunca menos de 1080 px
+        assert_eq!(max_quality_width(&[((300, 225), full); 2], &cells, 1.0 / 0.375), 1080);
+        // fotos enormes: tope de 8192 px en el lado más largo
+        assert_eq!(max_quality_width(&[((20000, 15000), full); 2], &cells, 1.0 / 0.375), 8192);
+        let tall = [Cell { x: 0.0, y: 0.0, w: 1.0, h: 2.0 }];
+        assert_eq!(max_quality_width(&[((6000, 12000), full)], &tall, 0.5), 4096);
+    }
+
+    /// A máxima calidad, una foto con líneas de 1 px sale idéntica: nada se achica ni se borronea.
+    #[test]
+    fn max_quality_keeps_every_pixel() {
+        let dir = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-output");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (pw, ph) = (1600u32, 1200u32);
+        let mut paths = Vec::new();
+        for i in 0..2u8 {
+            let img = RgbaImage::from_fn(pw, ph, |x, y| {
+                if x % 4 == 0 || y % 5 == 0 { Rgba([255, 255, 255, 255]) } else { Rgba([40 + i * 100, 90, 160, 255]) }
+            });
+            let p = dir.join(format!("lineas{i}.png"));
+            img.save(&p).unwrap();
+            paths.push(p);
+        }
+        // lado a lado, sin separación: el lienzo mide 3200 × 1200
+        let aspect = 2.0 * pw as f32 / ph as f32;
+        let frame = layout::Frame { canvas_aspect: aspect, gap: 0.0, outer: false };
+        let cells = layout::LayoutKind::Rows.compute(&[pw as f32 / ph as f32; 2], &frame);
+        let sources = [((pw, ph), Framing::default()); 2];
+        let width = max_quality_width(&sources, &cells, aspect);
+        assert_eq!(width, 2 * pw);
+        let job = ExportJob {
+            items: paths
+                .iter()
+                .map(|p| ExportItem { path: p.clone(), transform: Transform::default(), framing: Framing::default() })
+                .collect(),
+            cells,
+            width,
+            canvas_aspect: aspect,
+            background: [0, 0, 0, 255],
+            radius: 0.0,
+            output: dir.join("lineas-collage.png"),
+        };
+        let out = render(&job, &AtomicUsize::new(0)).unwrap();
+        assert_eq!((out.width(), out.height()), (2 * pw, ph));
+        for (i, path) in paths.iter().enumerate() {
+            let src = image::open(path).unwrap().to_rgba8();
+            let x0 = i as u32 * pw;
+            let worst = (0..ph)
+                .flat_map(|y| (0..pw).map(move |x| (x, y)))
+                .map(|(x, y)| {
+                    let (a, b) = (src.get_pixel(x, y).0, out.get_pixel(x0 + x, y).0);
+                    (0..3).map(|c| (a[c] as i32 - b[c] as i32).abs()).max().unwrap()
+                })
+                .max()
+                .unwrap();
+            assert!(worst <= 1, "la foto {i} cambió hasta {worst} niveles");
+        }
+    }
 }
 
 pub fn save(canvas: &RgbaImage, path: &Path) -> Result<(), String> {
@@ -201,7 +293,7 @@ pub fn save(canvas: &RgbaImage, path: &Path) -> Result<(), String> {
         }
         let file = std::fs::File::create(path).map_err(|e| fail(&e))?;
         let mut enc =
-            image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), 93);
+            image::codecs::jpeg::JpegEncoder::new_with_quality(std::io::BufWriter::new(file), 100);
         enc.encode_image(&rgb).map_err(|e| fail(&e))
     } else {
         canvas.save_with_format(path, image::ImageFormat::Png).map_err(|e| fail(&e))

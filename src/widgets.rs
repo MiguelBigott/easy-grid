@@ -22,7 +22,6 @@ pub enum Icon {
     Flip,
     ChevronLeft,
     ChevronRight,
-    ChevronUpDown,
     Sparkles,
     Photos,
     Copy,
@@ -107,10 +106,6 @@ pub fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32, bg:
         }
         Icon::ChevronRight => {
             line(vec![p(-2.5, -5.5), p(3.0, 0.0), p(-2.5, 5.5)]);
-        }
-        Icon::ChevronUpDown => {
-            line(vec![p(-3.0, -1.5), p(0.0, -4.5), p(3.0, -1.5)]);
-            line(vec![p(-3.0, 1.5), p(0.0, 4.5), p(3.0, 1.5)]);
         }
         Icon::Sparkles => {
             let star = |cx: f32, cy: f32, r: f32| {
