@@ -26,6 +26,12 @@ desde Codex) y ofrece crear un acceso directo en el escritorio.
 - **Carrusel de diseños** (panel izquierdo): Cuadrícula, Filas, Columnas y varios
   *Mosaicos* generados automáticamente. 🎲 *Más* genera mosaicos nuevos.
   Todos los diseños buscan que cada celda tenga la forma de su foto para recortar lo mínimo.
+- **Plantillas** (pestaña del panel izquierdo): 28 cuadrículas fijas, como las de Canva, de 1
+  a 12 fotos y agrupadas por cantidad. La foto 1 va al primer espacio, la 2 al segundo, etc.;
+  los espacios libres muestran un «+» (clic para elegir fotos, o Ctrl+V para pegar). Las que
+  tienen menos espacios que fotos se ven apagadas, y si pegas más fotos de las que caben,
+  vuelves solo a los diseños automáticos. Con una plantilla el lienzo no cambia de formato
+  al pegar. Están definidas en `src/templates.rs`.
 - **Lienzo**: 1:1, 4:5, 9:16, 16:9, 3:4, 4:3, 2:3, 3:2 o proporción personalizada.
 - **Bordes**: espaciado (2 px de fábrica), margen exterior, esquinas redondeadas y color de
   fondo (o transparente para PNG). Se recuerdan tal como los dejaste la última vez.
@@ -34,10 +40,12 @@ desde Codex) y ofrece crear un acceso directo en el escritorio.
   - Clic derecho + arrastrar (o Ctrl + arrastrar) → mover el encuadre.
   - Rueda del ratón → zoom. Doble clic → reiniciar encuadre. Supr → quitar la foto.
   - Panel derecho: girar, espejo, mover antes/después, zoom, quitar.
-- **Exportar** en PNG o JPG a 1080, 1440, 2160, 3240 o 4320 px de ancho, usando las
-  fotos originales a resolución completa.
-- **Copiar** (botón junto a Exportar, o Ctrl+C): deja el collage en el portapapeles a la
-  calidad elegida, listo para pegarlo en WhatsApp, Instagram web, un correo, etc.
+- **Exportar** en PNG o JPG, y **Copiar** (botón junto a Exportar, o Ctrl+C) para pegar el
+  collage en WhatsApp, Instagram web, un correo, etc. Los dos salen siempre en **máxima
+  calidad**: el tamaño se calcula para que ninguna foto se achique (la de más detalle queda
+  píxel por píxel), a partir de las originales a resolución completa, con un mínimo de 1080 px
+  de ancho y un máximo de 8192 px por lado. El JPG va con calidad 100; el PNG no pierde nada.
+  El panel derecho muestra el tamaño final.
 
 ## Estilo
 
@@ -116,6 +124,7 @@ Deja en `dist\` `EasyGrid.exe`, `EasyGrid-Setup-<versión>.exe`, las licencias y
 | Archivo | Qué contiene |
 |---|---|
 | `src/layout.rs` | Motor de diseños (cuadrícula, filas, columnas, mosaicos en árbol) |
+| `src/templates.rs` | Plantillas de cuadrícula (espacios fijos, como las de Canva) |
 | `src/photo.rs`  | Carga de fotos, EXIF, miniaturas, giros y encuadre |
 | `src/export.rs` | Render a resolución completa y guardado PNG/JPG |
 | `src/app.rs`    | Interfaz: barra, diseños, lienzo e inspector |

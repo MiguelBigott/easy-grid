@@ -40,7 +40,7 @@ impl Frame {
     }
 
     /// Área útil (descontando el margen exterior).
-    fn inner(&self) -> Cell {
+    pub fn inner(&self) -> Cell {
         let m = if self.outer { self.gap } else { 0.0 };
         Cell {
             x: m,

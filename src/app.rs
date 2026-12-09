@@ -17,6 +17,7 @@ use crate::layout::{self, Cell, Frame, LayoutKind, Variant};
 use crate::motion;
 use crate::photo::{self, Framing, Loaded, MAX_ZOOM, Photo};
 use crate::settings::{self, Settings};
+use crate::templates;
 use crate::theme::{self, Palette};
 use crate::widgets::{self as w, Icon, Kind, WindowAction};
 
@@ -36,8 +37,6 @@ const CANVAS_PRESETS: &[(&str, f32, f32)] = &[
     ("3:2", 3.0, 2.0),
 ];
 const CUSTOM_LABEL: &str = "Libre";
-
-const EXPORT_WIDTHS: &[u32] = &[1080, 1440, 2160, 3240, 4320];
 
 const BACKGROUNDS: &[Color32] = &[
     Color32::WHITE,
@@ -139,7 +138,6 @@ pub struct EasyGrid {
     selected: Option<usize>,
     drag: Option<Drag>,
 
-    export_width: u32,
     exporting: Option<Exporting>,
     toast: Option<Toast>,
 
@@ -157,6 +155,15 @@ pub struct EasyGrid {
     next_uid: u64,
     /// el usuario ya eligió un diseño a mano
     user_picked_layout: bool,
+
+    /// plantilla de cuadrícula elegida (índice en `templates::all`); `None` = diseños automáticos
+    template: Option<usize>,
+    /// espacios de la plantilla para el lienzo actual (se recalculan en cada cuadro)
+    template_cells: Vec<Cell>,
+    /// el panel izquierdo muestra las plantillas en vez de los diseños
+    show_templates: bool,
+    /// el usuario ya cambió de pestaña: no se cambia sola
+    tab_touched: bool,
 
     /// el formato del lienzo se ajusta solo a lo que se pega (hasta que el usuario elija uno)
     auto_format: bool,
@@ -236,7 +243,6 @@ impl EasyGrid {
             last_regen: 0.0,
             selected: None,
             drag: None,
-            export_width: 2160,
             exporting: None,
             toast: None,
             dark,
@@ -249,6 +255,11 @@ impl EasyGrid {
             layout_anim: None,
             next_uid: 0,
             user_picked_layout: false,
+            template: None,
+            template_cells: Vec::new(),
+            // sin fotos, lo único que se puede elegir son plantillas
+            show_templates: true,
+            tab_touched: false,
             auto_format: true,
             fit_kind: None,
             paste_count: 0,
@@ -462,6 +473,10 @@ impl EasyGrid {
     }
 
     fn current_cells(&self) -> &[Cell] {
+        // con plantilla, la foto N va al espacio N; los que sobran quedan vacíos
+        if self.template.is_some() {
+            return self.template_cells.get(..self.photos.len()).unwrap_or(&[]);
+        }
         self.variants
             .get(self.current)
             .map(|v| v.cells.as_slice())
@@ -518,6 +533,22 @@ impl EasyGrid {
         };
         self.variants_dirty = false;
         self.cells_dirty = false;
+    }
+
+    fn refresh_template_cells(&mut self) {
+        self.template_cells = match self.template {
+            Some(t) => templates::all()[t].cells(&self.frame()),
+            None => Vec::new(),
+        };
+    }
+
+    fn apply_template(&mut self, t: usize) {
+        self.template = Some(t);
+        // la forma la pone la plantilla: el lienzo ya no se ajusta a lo pegado
+        self.fit_kind = None;
+        self.selected = None;
+        self.drag = None;
+        self.refresh_template_cells();
     }
 
     fn refresh_cells(&mut self) {
@@ -625,8 +656,21 @@ impl EasyGrid {
         }
         if added {
             self.variants_dirty = true;
+            match self.template {
+                // más fotos que espacios: la plantilla ya no sirve, vuelven los diseños automáticos
+                Some(t) if self.photos.len() > templates::all()[t].slots() => {
+                    let slots = templates::all()[t].slots();
+                    self.template = None;
+                    self.show_templates = false;
+                    self.notify(ctx, format!("La plantilla tiene {slots} espacios: pasé a los diseños automáticos."), false);
+                }
+                Some(_) => {}
+                // primeras fotos sin plantilla: se muestran los diseños que se arman con ellas
+                None if !self.tab_touched => self.show_templates = false,
+                None => {}
+            }
         }
-        if pasted && self.auto_format {
+        if pasted && self.auto_format && self.template.is_none() {
             self.fit_format_to_photos();
         }
         // Mientras el lienzo sigue a lo pegado, cualquier cambio (más fotos, giros,
@@ -811,7 +855,7 @@ impl EasyGrid {
                 .map(|p| ExportItem { path: p.path.clone(), transform: p.transform, framing: p.framing })
                 .collect(),
             cells: self.current_cells().to_vec(),
-            width: self.export_width,
+            width: self.export_width(),
             canvas_aspect: self.canvas_aspect(),
             background: self.background.to_srgba_unmultiplied(),
             radius: self.radius_px / REF_WIDTH,
@@ -819,7 +863,20 @@ impl EasyGrid {
         }
     }
 
-    /// Renderiza el collage a la calidad elegida y lo deja en el portapapeles,
+    /// Ancho del collage exportado o copiado: siempre la máxima calidad de las fotos.
+    fn export_width(&self) -> u32 {
+        let sources: Vec<((u32, u32), Framing)> = self
+            .photos
+            .iter()
+            .map(|ph| {
+                let (w, h) = ph.size;
+                (if ph.transform.swaps_axes() { (h, w) } else { (w, h) }, ph.framing)
+            })
+            .collect();
+        export::max_quality_width(&sources, self.current_cells(), self.canvas_aspect())
+    }
+
+    /// Renderiza el collage en máxima calidad y lo deja en el portapapeles,
     /// listo para pegarlo en WhatsApp, Instagram, un correo…
     fn start_copy(&mut self, ctx: &egui::Context) {
         if self.photos.is_empty() || self.exporting.is_some() || self.current_cells().is_empty() {
@@ -969,7 +1026,6 @@ impl EasyGrid {
             {
                 self.start_copy(&ctx);
             }
-            self.quality_menu(ui, &p);
             let (icon, tip) = if self.dark { (Icon::Sun, "Modo claro") } else { (Icon::Moon, "Modo oscuro") };
             let theme_btn = w::icon_button(ui, &p, icon, tip, true);
             if theme_btn.clicked() {
@@ -1012,57 +1068,26 @@ impl EasyGrid {
         }
     }
 
-    /// Selector de calidad como menú de macOS: botón con flecha doble y lista con ✓.
-    fn quality_menu(&mut self, ui: &mut egui::Ui, p: &Palette) {
-        let text = format!("{} px", self.export_width);
-        let galley = ui.painter().layout_no_wrap(text, theme::regular(13.0), p.text);
-        let size = vec2(galley.size().x + 40.0, 28.0);
-        let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
-        let fill = if resp.hovered() { p.fill_hover } else { p.fill };
-        let painter = ui.painter();
-        painter.rect_filled(rect, 7.0, fill);
-        painter.galley(pos2(rect.left() + 11.0, rect.center().y - galley.size().y / 2.0), galley, p.text);
-        w::paint_icon(painter, Icon::ChevronUpDown, Rect::from_center_size(pos2(rect.right() - 14.0, rect.center().y), Vec2::splat(14.0)), p.text2, fill);
-        let resp = resp.on_hover_text("Ancho de la imagen exportada");
-
-        egui::Popup::menu(&resp).width(180.0).gap(4.0).show(|ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            for &wpx in EXPORT_WIDTHS {
-                let label = format!("{wpx} px de ancho");
-                let (r, row) = ui.allocate_exact_size(vec2(ui.available_width().max(170.0), 26.0), Sense::click());
-                let hovered = row.hovered();
-                let fg = if hovered { Color32::WHITE } else { p.text };
-                let painter = ui.painter();
-                if hovered {
-                    painter.rect_filled(r, 5.0, p.blue);
-                }
-                if wpx == self.export_width {
-                    let bg = if hovered { p.blue } else { p.menu };
-                    w::paint_icon(painter, Icon::Check, Rect::from_center_size(pos2(r.left() + 13.0, r.center().y), Vec2::splat(13.0)), fg, bg);
-                }
-                painter.text(pos2(r.left() + 26.0, r.center().y), Align2::LEFT_CENTER, label, theme::regular(13.0), fg);
-                if row.clicked() {
-                    self.export_width = wpx;
-                }
-            }
-        });
-    }
-
     // ------------------------------------------------------------------ barra lateral
 
     fn sidebar(&mut self, ui: &mut egui::Ui) {
         let p = self.palette();
-        ui.add_space(14.0);
-        ui.horizontal(|ui| {
-            ui.label(egui::RichText::new("Diseños").font(theme::semibold(13.0)).color(p.text2));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if w::icon_button(ui, &p, Icon::Sparkles, "Más diseños", self.photos.len() > 1).clicked() {
-                    self.more_designs();
-                }
-            });
-        });
+        ui.add_space(12.0);
+        if let Some(i) = w::segmented(ui, &p, "pestana-panel", &["Diseños", "Plantillas"], self.show_templates as usize) {
+            self.show_templates = i == 1;
+            self.tab_touched = true;
+        }
+        ui.add_space(10.0);
+        if self.show_templates {
+            self.templates_list(ui, &p);
+        } else {
+            self.designs_list(ui, &p);
+        }
+    }
+
+    /// Diseños automáticos: se arman con la forma de cada foto.
+    fn designs_list(&mut self, ui: &mut egui::Ui, p: &Palette) {
         if self.photos.is_empty() {
-            ui.add_space(6.0);
             ui.label(egui::RichText::new("Aparecerán al añadir fotos.").color(p.text3));
             return;
         }
@@ -1070,11 +1095,18 @@ impl EasyGrid {
             1 => "1 foto".to_string(),
             n => format!("{n} fotos"),
         };
-        ui.label(egui::RichText::new(count).font(theme::regular(12.0)).color(p.text3));
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new(count).font(theme::regular(12.0)).color(p.text3));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if w::icon_button(ui, p, Icon::Sparkles, "Más diseños", self.photos.len() > 1).clicked() {
+                    self.more_designs();
+                }
+            });
+        });
         ui.add_space(8.0);
 
         let aspect = self.canvas_aspect();
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
+        egui::ScrollArea::vertical().id_salt("lista-disenos").auto_shrink([false, false]).show(ui, |ui| {
             let avail = ui.available_width() - 12.0;
             let max_h = 180.0;
             let (mut tw, mut th) = (avail, avail / aspect);
@@ -1095,7 +1127,7 @@ impl EasyGrid {
                 ui.vertical_centered(|ui| {
                     ui.add_space(4.0);
                     let (rect, resp) = ui.allocate_exact_size(vec2(tw, th), Sense::click());
-                    let selected = vi == self.current;
+                    let selected = self.template.is_none() && vi == self.current;
                     let painter = ui.painter_at(rect.expand(6.0));
                     if resp.hovered() && !selected {
                         painter.add(p.card_shadow().as_shape(rect, 5));
@@ -1121,8 +1153,91 @@ impl EasyGrid {
             if let Some(i) = clicked {
                 self.current = i;
                 self.user_picked_layout = true;
+                self.template = None;
             }
         });
+    }
+
+
+    /// Plantillas de cuadrícula, agrupadas por cantidad de fotos, de a dos por fila.
+    fn templates_list(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let aspect = self.canvas_aspect();
+        let n = self.photos.len();
+        let mut clicked = None;
+        egui::ScrollArea::vertical().id_salt("lista-plantillas").auto_shrink([false, false]).show(ui, |ui| {
+            let gap_x = 10.0;
+            let col_w = (ui.available_width() - 12.0 - gap_x) / 2.0;
+            let max_h = 110.0;
+            let (mut tw, mut th) = (col_w, col_w / aspect);
+            if th > max_h {
+                th = max_h;
+                tw = th * aspect;
+            }
+            let list = templates::all();
+            let mut i = 0;
+            while i < list.len() {
+                let k = list[i].slots();
+                let group: Vec<usize> = (i..list.len()).take_while(|&j| list[j].slots() == k).collect();
+                i += group.len();
+                let title = if k == 1 { "1 foto".to_string() } else { format!("{k} fotos") };
+                ui.label(egui::RichText::new(title).font(theme::regular(12.0)).color(p.text3));
+                ui.add_space(6.0);
+                for pair in group.chunks(2) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap_x;
+                        for &t in pair {
+                            let (cell, resp) = ui.allocate_exact_size(vec2(col_w, th), Sense::click());
+                            let r = Rect::from_center_size(cell.center(), vec2(tw, th));
+                            let fits = k >= n;
+                            let selected = self.template == Some(t);
+                            let painter = ui.painter_at(cell.expand(6.0));
+                            if fits && resp.hovered() && !selected {
+                                painter.add(p.card_shadow().as_shape(r, 4));
+                            }
+                            self.paint_template_preview(&painter, p, r, t);
+                            if !fits {
+                                // no entran todas las fotos: se ve, pero apagada
+                                painter.rect_filled(r.expand(1.0), 4.0, p.sidebar.gamma_multiply(0.62));
+                            }
+                            if selected {
+                                painter.rect_stroke(r.expand(3.5), 7.0, Stroke::new(2.5, p.blue), StrokeKind::Middle);
+                            }
+                            if fits {
+                                if resp.on_hover_cursor(CursorIcon::PointingHand).clicked() {
+                                    clicked = Some(t);
+                                }
+                            } else {
+                                resp.on_hover_text(format!("Tiene {k} espacios y tienes {n} fotos."));
+                            }
+                        }
+                    });
+                    ui.add_space(10.0);
+                }
+                ui.add_space(4.0);
+            }
+        });
+        if let Some(t) = clicked {
+            self.apply_template(t);
+        }
+    }
+
+    /// Miniatura de una plantilla con tus fotos en sus espacios; los que sobran, en gris.
+    fn paint_template_preview(&self, painter: &egui::Painter, p: &Palette, r: Rect, t: usize) {
+        let f = self.frame();
+        // a este tamaño la separación real no se vería: como mínimo 3 px
+        let frame = Frame { gap: f.gap.max(3.0 / r.width()), ..f };
+        paint_background(painter, r, self.background, 4.0);
+        let empty = slot_fill(self.background);
+        for (i, c) in templates::all()[t].cells(&frame).iter().enumerate() {
+            let cr = cell_rect(r.min, r.width(), c);
+            match self.photos.get(i) {
+                Some(ph) => paint_photo(painter, ph, cr, 2.0, 1.0),
+                None => {
+                    painter.rect_filled(cr, 2.0, empty);
+                }
+            }
+        }
+        painter.rect_stroke(r, 4.0, p.ring(), StrokeKind::Outside);
     }
 
     // ------------------------------------------------------------------ inspector
@@ -1154,9 +1269,16 @@ impl EasyGrid {
                     }
                 }
                 w::separator(ui, &p);
-                let h = (self.export_width as f32 / aspect).round();
+                // máxima calidad: el tamaño sale de las fotos, para que ninguna se achique
+                let size = if self.photos.is_empty() {
+                    "Según tus fotos".to_string()
+                } else {
+                    let width = self.export_width();
+                    format!("{width} × {} px", (width as f32 / aspect).round())
+                };
                 w::row(ui, &p, "Tamaño final", |ui| {
-                    ui.label(egui::RichText::new(format!("{} × {h} px", self.export_width)).color(p.text2));
+                    ui.label(egui::RichText::new(size).color(p.text2))
+                        .on_hover_text("Máxima calidad: ninguna foto se achica (hasta 8192 px por lado).");
                 });
             });
 
@@ -1328,7 +1450,7 @@ impl EasyGrid {
         let area_fill = if p.dark { p.bg } else { p.surface };
         ui.painter().rect_filled(area, 0.0, area_fill);
 
-        if self.photos.is_empty() {
+        if self.photos.is_empty() && self.template.is_none() {
             if self.pending() > 0 {
                 ui.painter().text(area.center(), Align2::CENTER_CENTER, "Cargando fotos…", theme::regular(15.0), p.text2);
             } else {
@@ -1377,6 +1499,10 @@ impl EasyGrid {
 
         let pointer = resp.interact_pointer_pos().or(resp.hover_pos());
         let hovered = pointer.and_then(|pt| cells.iter().position(|r| r.contains(pt)));
+        // espacios de la plantilla que todavía no tienen foto
+        let slots: Vec<Rect> = self.template_cells.iter().skip(self.photos.len()).map(|c| cell_rect(canvas.min, scale, c)).collect();
+        let hovered_slot = pointer.and_then(|pt| slots.iter().position(|r| r.contains(pt)));
+        let mut pick = false;
 
         // --- interacción
         let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
@@ -1406,6 +1532,7 @@ impl EasyGrid {
         }
         if resp.clicked() {
             self.selected = hovered;
+            pick = hovered.is_none() && hovered_slot.is_some();
         }
         if resp.double_clicked() {
             if let Some(i) = hovered {
@@ -1454,6 +1581,26 @@ impl EasyGrid {
                 painter.rect_stroke(*r, radius, Stroke::new(3.0, p.blue.gamma_multiply(sel)), StrokeKind::Inside);
             }
         }
+        // espacios vacíos: un clic elige fotos, Ctrl+V pega ahí
+        let fill = slot_fill(self.background);
+        // con poco espaciado los huecos se fundirían en un solo bloque: al menos 2 px entre ellos
+        let inset = (1.0 - self.gap_px / REF_WIDTH * scale / 2.0).max(0.0);
+        for (j, r) in slots.iter().enumerate() {
+            let r = &r.shrink(inset);
+            let hot = ctx.animate_bool_with_time(egui::Id::unique(("hueco", j)), !swapping && hovered_slot == Some(j), ring_time);
+            painter.rect_filled(*r, radius, fill);
+            if hot > 0.0 {
+                painter.rect_filled(*r, radius, p.blue.gamma_multiply(0.10 * hot));
+                painter.rect_stroke(*r, radius, Stroke::new(2.0, p.blue.gamma_multiply(hot)), StrokeKind::Inside);
+            }
+            let size = (r.width().min(r.height()) * 0.2).clamp(14.0, 32.0);
+            let color = if hovered_slot == Some(j) { p.blue } else { p.text3 };
+            w::paint_icon(&painter, Icon::Plus, Rect::from_center_size(r.center(), Vec2::splat(size)), color, fill);
+        }
+        if hovered_slot.is_some() && !swapping {
+            ctx.set_cursor_icon(CursorIcon::PointingHand);
+        }
+
         // destino del intercambio: respuesta inmediata, va pegada al puntero
         if let (true, Some(h)) = (swapping, hovered) {
             painter.rect_stroke(cells[h], radius, Stroke::new(3.0, p.blue), StrokeKind::Inside);
@@ -1471,6 +1618,9 @@ impl EasyGrid {
         }
 
         self.overlays(ui, area, &p);
+        if pick {
+            self.pick_files(&ctx);
+        }
     }
 
     fn empty_state(&mut self, ui: &mut egui::Ui, area: Rect, p: &Palette) {
@@ -1575,6 +1725,7 @@ impl eframe::App for EasyGrid {
         self.handle_paste(&ctx);
         self.poll_loading(&ctx);
         self.poll_export(&ctx);
+        self.refresh_template_cells();
         let p = self.palette();
 
         egui::Panel::top("barra")
@@ -1777,6 +1928,13 @@ fn paint_background(painter: &egui::Painter, r: Rect, c: Color32, radius: f32) {
         }
     }
     painter.rect_filled(r, radius, c);
+}
+
+/// Gris de los espacios vacíos de una plantilla: oscuro sobre fondos claros y al revés.
+fn slot_fill(bg: Color32) -> Color32 {
+    let [r, g, b, a] = bg.to_srgba_unmultiplied();
+    let light = a < 255 || 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 > 140.0;
+    if light { Color32::from_black_alpha(22) } else { Color32::from_white_alpha(30) }
 }
 
 /// Aviso flotante tipo iOS: píldora con un círculo de color y texto.
