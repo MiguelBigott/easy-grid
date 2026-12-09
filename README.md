@@ -36,8 +36,9 @@ desde Codex) y ofrece crear un acceso directo en el escritorio.
 - **Bordes**: espaciado (2 px de fábrica), margen exterior, esquinas redondeadas y color de
   fondo (o transparente para PNG). Se recuerdan tal como los dejaste la última vez.
 - **Editar en el lienzo**:
-  - Arrastrar una foto sobre otra → intercambiarlas.
-  - Clic derecho + arrastrar (o Ctrl + arrastrar) → mover el encuadre.
+  - Arrastrar una foto → moverla dentro de su espacio, como en Canva (mientras la mueves se
+    ve la foto entera, translúcida). Si la sueltas sobre otra foto, se intercambian.
+  - Clic derecho + arrastrar (o Ctrl + arrastrar) → solo mover, nunca intercambiar.
   - Rueda del ratón → zoom. Doble clic → reiniciar encuadre. Supr → quitar la foto.
   - Panel derecho: girar, espejo, mover antes/después, zoom, quitar.
 - **Exportar** en PNG o JPG, y **Copiar** (botón junto a Exportar, o Ctrl+C) para pegar el

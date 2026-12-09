@@ -3,6 +3,11 @@
 Todas las versiones siguen [Versionado Semántico](https://semver.org/lang/es/). Cada una tiene su
 etiqueta `vX.Y.Z` y su página en [Releases](../../releases).
 
+## [1.1.2] - 2026-12-08
+
+### Cambiado
+- Arrastrar una foto la mueve dentro de su espacio, como en Canva; mientras la mueves se ve la foto entera, translúcida. Si la sueltas sobre otra foto, se intercambian. Clic derecho o Ctrl + arrastrar solo la mueve.
+
 ## [1.1.1] - 2026-12-08
 
 ### Cambiado

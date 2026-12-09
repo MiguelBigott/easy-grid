@@ -57,6 +57,10 @@ enum DragMode {
 struct Drag {
     from: usize,
     mode: DragMode,
+    /// encuadre al empezar: vuelve a él si el arrastre termina en un intercambio
+    start: Framing,
+    /// arrastre con el botón izquierdo: puede pasar a intercambio sobre otra foto
+    can_swap: bool,
 }
 
 /// Exportación o copia en curso (una a la vez).
@@ -1366,8 +1370,8 @@ impl EasyGrid {
             for hint in [
                 "Ctrl+V pega la imagen copiada (por ejemplo, un recorte).",
                 "Copiar (o Ctrl+C) deja el collage listo para pegarlo donde quieras.",
-                "Arrastra una foto sobre otra para intercambiarlas.",
-                "Clic derecho y arrastrar mueve el encuadre; la rueda hace zoom.",
+                "Arrastra una foto para moverla dentro de su espacio; suéltala sobre otra para intercambiarlas.",
+                "La rueda del ratón hace zoom para tener más margen al moverla.",
                 "Doble clic devuelve el encuadre original.",
             ] {
                 ui.label(egui::RichText::new(hint).font(theme::regular(12.0)).color(p.text3));
@@ -1505,19 +1509,38 @@ impl EasyGrid {
 
         // --- interacción
         let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
+        // Como en Canva: arrastrar una foto la mueve dentro de su espacio; llevarla
+        // sobre otra foto las intercambia. Clic derecho o Ctrl + arrastrar solo encuadra.
         if resp.drag_started_by(PointerButton::Primary) || resp.drag_started_by(PointerButton::Secondary) {
             if let Some(from) = hovered {
-                let pan = resp.drag_started_by(PointerButton::Secondary) || ctrl;
-                self.drag = Some(Drag { from, mode: if pan { DragMode::Pan } else { DragMode::Swap } });
+                let can_swap = resp.drag_started_by(PointerButton::Primary) && !ctrl;
+                let start = self.photos[from].framing;
+                self.drag = Some(Drag { from, mode: DragMode::Pan, start, can_swap });
                 self.selected = Some(from);
             }
         }
-        if let Some(d) = self.drag {
-            if d.mode == DragMode::Pan && d.from < self.photos.len() {
-                let delta = resp.drag_delta();
-                let r = cells[d.from];
-                let a = self.photos[d.from].aspect();
-                self.photos[d.from].framing.pan([delta.x, delta.y], [r.width(), r.height()], a);
+        if let Some(mut d) = self.drag {
+            if d.from < self.photos.len() {
+                if d.can_swap {
+                    // pasar el borde por poco no cuenta: hay que entrar de verdad en la otra foto
+                    let over_other = pointer.is_some_and(|pt| {
+                        cells.iter().enumerate().any(|(j, c)| j != d.from && c.shrink((c.width().min(c.height()) * 0.15).min(16.0)).contains(pt))
+                    });
+                    let home = pointer.is_some_and(|pt| cells[d.from].contains(pt));
+                    if d.mode == DragMode::Pan && over_other {
+                        d.mode = DragMode::Swap;
+                        self.photos[d.from].framing = d.start;
+                    } else if d.mode == DragMode::Swap && home {
+                        d.mode = DragMode::Pan;
+                    }
+                }
+                if d.mode == DragMode::Pan {
+                    let delta = resp.drag_delta();
+                    let r = cells[d.from];
+                    let a = self.photos[d.from].aspect();
+                    self.photos[d.from].framing.pan([delta.x, delta.y], [r.width(), r.height()], a);
+                }
+                self.drag = Some(d);
             }
             if resp.drag_stopped() {
                 if d.mode == DragMode::Swap {
@@ -1578,6 +1601,21 @@ impl EasyGrid {
             let sel = ctx.animate_bool_with_time(egui::Id::unique(("anillo-sel", ph.uid)), !swapping && self.selected == Some(i), ring_time);
             if sel > 0.0 {
                 painter.rect_stroke(*r, radius, Stroke::new(3.0, p.blue.gamma_multiply(sel)), StrokeKind::Inside);
+            }
+        }
+        // al encuadrar se ve la foto entera, translúcida, para saber cuánto queda por mover
+        if let Some(d) = self.drag.filter(|d| d.mode == DragMode::Pan && resp.dragged() && d.from < self.photos.len()) {
+            let (ph, r) = (&self.photos[d.from], cells[d.from]);
+            let win = ph.framing.window(ph.aspect(), r.width() / r.height().max(1.0));
+            let (ww, wh) = ((win[2] - win[0]).max(1e-4), (win[3] - win[1]).max(1e-4));
+            let full_size = vec2(r.width() / ww, r.height() / wh);
+            let full = Rect::from_min_size(r.min - vec2(win[0] * full_size.x, win[1] * full_size.y), full_size);
+            if full.width() > r.width() + 0.5 || full.height() > r.height() + 0.5 {
+                let ghost = ui.painter_at(canvas);
+                paint_textured(&ghost, ph, FULL_WINDOW, full, 0.0, 0.4);
+                paint_photo(&ghost, ph, r, radius, 1.0);
+                ghost.rect_stroke(full, 0.0, Stroke::new(1.0, Color32::from_white_alpha(140)), StrokeKind::Inside);
+                ghost.rect_stroke(r, radius, Stroke::new(3.0, p.blue), StrokeKind::Inside);
             }
         }
         // espacios vacíos: un clic elige fotos, Ctrl+V pega ahí
