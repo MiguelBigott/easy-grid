@@ -3,6 +3,14 @@
 Todas las versiones siguen [Versionado Semántico](https://semver.org/lang/es/). Cada una tiene su
 etiqueta `vX.Y.Z` y su página en [Releases](../../releases).
 
+## [1.1.0] - 2026-12-08
+
+### Agregado
+- Plantillas de cuadrícula, como las de Canva: nueva pestaña Plantillas en el panel izquierdo con 28 cuadrículas de 1 a 12 fotos. Los espacios libres muestran un «+» para elegir fotos o pegar con Ctrl+V; si entran más fotos que espacios, se vuelve a los diseños automáticos.
+
+### Cambiado
+- Exportar y Copiar salen siempre en máxima calidad: el tamaño se calcula para que ninguna foto se achique (de 1080 a 8192 px por lado) y el JPG va con calidad 100. Se quita el menú de ancho; el panel derecho muestra el tamaño final.
+
 ## [1.0.0] - 2026-12-08
 
 ### Agregado
