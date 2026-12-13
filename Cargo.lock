@@ -915,6 +915,8 @@ dependencies = [
  "image",
  "rayon",
  "rfd",
+ "skrifa",
+ "vello_cpu",
  "windows-sys 0.61.2",
 ]
 

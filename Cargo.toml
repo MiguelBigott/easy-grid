@@ -9,6 +9,9 @@ eframe = "0.38.0"
 image = { version = "0.25.10", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp", "tiff", "rayon"] }
 rayon = "1.12.0"
 rfd = "0.18.0"
+# Ya vienen con egui (dibujan sus letras): aquí pintan los trazos y textos al exportar.
+skrifa = { version = "0.49.0", default-features = false, features = ["std", "autohint_shaping"] }
+vello_cpu = { version = "0.4.0", default-features = false, features = ["std", "u8_pipeline", "f32_pipeline"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61.2", features = ["Win32_UI_WindowsAndMessaging"] }

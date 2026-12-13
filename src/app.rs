@@ -12,8 +12,9 @@ use eframe::egui::{
     TextureOptions, UiBuilder, Vec2, ViewportCommand, pos2, vec2,
 };
 
-use crate::export::{self, ExportItem, ExportJob};
+use crate::export::{self, ExportItem, ExportJob, ExportMark};
 use crate::layout::{self, Cell, Frame, LayoutKind, Variant};
+use crate::marks::{self, Ink, Mark, Note, TextStyle};
 use crate::motion;
 use crate::photo::{self, Framing, Loaded, MAX_ZOOM, Photo};
 use crate::settings::{self, Settings};
@@ -25,6 +26,9 @@ use crate::widgets::{self as w, Icon, Kind, WindowAction};
 const REF_WIDTH: f32 = 1080.0;
 const MOSAICS: usize = 9;
 const BAR_HEIGHT: f32 = 48.0;
+/// píldora de pincel y texto, y su separación del selector de formato
+const TOOLS_W: f32 = 86.0;
+const TOOLS_GAP: f32 = 12.0;
 
 const CANVAS_PRESETS: &[(&str, f32, f32)] = &[
     ("1:1", 1.0, 1.0),
@@ -46,6 +50,14 @@ const BACKGROUNDS: &[Color32] = &[
 ];
 
 type LoadResult = (u64, Result<Loaded, String>);
+
+/// Herramienta de la barra: ninguna (mover fotos), pincel o texto.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Tool {
+    None,
+    Brush,
+    Text,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum DragMode {
@@ -177,6 +189,23 @@ pub struct EasyGrid {
     paste_count: usize,
     paste_dir: PathBuf,
 
+    // dibujos y textos sobre el collage
+    tool: Tool,
+    marks: Vec<Mark>,
+    brush_color: Color32,
+    /// grosor del pincel en «px» de REF_WIDTH
+    brush_px: f32,
+    /// estilo de los textos nuevos (y del elegido)
+    text_style: TextStyle,
+    selected_note: Option<usize>,
+    editing: Option<usize>,
+    /// darle el foco al texto que se acaba de abrir
+    focus_note: bool,
+    note_drag: Option<usize>,
+    drawing: bool,
+    /// ancho real del selector de formato, para centrar la barra
+    formats_w: f32,
+
     /// últimas preferencias escritas en disco
     saved: Settings,
 
@@ -268,6 +297,17 @@ impl EasyGrid {
             fit_kind: None,
             paste_count: 0,
             paste_dir: paste_dir(),
+            tool: Tool::None,
+            marks: Vec::new(),
+            brush_color: marks::COLORS[2],
+            brush_px: 8.0,
+            text_style: TextStyle { size: 56.0 / REF_WIDTH, color: marks::COLORS[0], bold: true, frame: false, frame_color: marks::COLORS[1] },
+            selected_note: None,
+            editing: None,
+            focus_note: false,
+            note_drag: None,
+            drawing: false,
+            formats_w: 456.0,
             saved,
             perf: crate::perf::Perf::from_env(),
         }
@@ -715,7 +755,7 @@ impl EasyGrid {
         let events = ctx.input(|i| i.events.clone());
         for event in events {
             match event {
-                egui::Event::PasteImage(img) => self.add_pasted_image(ctx, img),
+                egui::Event::PasteImage(img) if !typing => self.add_pasted_image(ctx, img),
                 egui::Event::Copy if !typing => self.start_copy(ctx),
                 egui::Event::Paste(text) if !typing => {
                     let paths: Vec<PathBuf> = text
@@ -808,6 +848,232 @@ impl EasyGrid {
         self.fit_kind = None;
         self.selected = None;
         self.drag = None;
+        self.marks.clear();
+        self.selected_note = None;
+        self.editing = None;
+        self.note_drag = None;
+        self.drawing = false;
+        self.tool = Tool::None;
+    }
+
+    // ------------------------------------------------------------------ dibujos y textos
+
+    fn set_tool(&mut self, tool: Tool) {
+        self.finish_editing();
+        self.tool = tool;
+        self.drawing = false;
+        self.note_drag = None;
+        if tool != Tool::None {
+            self.selected = None;
+        }
+        if tool == Tool::Brush {
+            self.selected_note = None;
+        }
+    }
+
+    /// Cierra el texto que se está escribiendo; si quedó vacío, lo quita.
+    /// Devuelve el índice quitado, si hubo.
+    fn finish_editing(&mut self) -> Option<usize> {
+        let e = self.editing.take()?;
+        let empty = matches!(self.marks.get(e), Some(Mark::Note(n)) if n.text.trim().is_empty());
+        if empty {
+            self.marks.remove(e);
+            self.selected_note = None;
+            self.note_drag = None;
+            return Some(e);
+        }
+        None
+    }
+
+    fn select_note(&mut self, i: usize) {
+        let i = match self.finish_editing() {
+            Some(r) if r < i => i - 1,
+            Some(r) if r == i => return,
+            _ => i,
+        };
+        self.selected_note = Some(i);
+        self.selected = None;
+    }
+
+    fn start_editing(&mut self, i: usize) {
+        if self.editing == Some(i) {
+            return;
+        }
+        self.select_note(i);
+        if let Some(i) = self.selected_note {
+            self.editing = Some(i);
+            self.focus_note = true;
+        }
+    }
+
+    /// Texto nuevo con el cursor donde se hizo clic.
+    fn new_note(&mut self, at: [f32; 2]) {
+        self.finish_editing();
+        let style = self.text_style;
+        let pad = style.pad();
+        let pos = [at[0] - pad[0], at[1] - pad[1] - style.size * 0.65];
+        self.next_uid += 1;
+        self.marks.push(Mark::Note(Note { uid: self.next_uid, text: String::new(), pos, style }));
+        let i = self.marks.len() - 1;
+        self.selected_note = Some(i);
+        self.selected = None;
+        self.editing = Some(i);
+        self.focus_note = true;
+    }
+
+    fn remove_mark(&mut self, i: usize) {
+        if i < self.marks.len() {
+            self.marks.remove(i);
+        }
+        self.selected_note = None;
+        self.editing = None;
+        self.note_drag = None;
+    }
+
+    /// Ctrl+Z: quita el último dibujo o texto.
+    fn undo_mark(&mut self) {
+        if self.drawing {
+            return;
+        }
+        self.finish_editing();
+        self.marks.pop();
+        let n = self.marks.len();
+        self.selected_note = self.selected_note.filter(|&i| i < n);
+        self.note_drag = None;
+    }
+
+    /// Estilo que muestra el panel: el del texto elegido o el de los textos nuevos.
+    fn current_text_style(&self) -> TextStyle {
+        match self.selected_note.and_then(|i| self.marks.get(i)) {
+            Some(Mark::Note(n)) => n.style,
+            _ => self.text_style,
+        }
+    }
+
+    fn apply_text_style(&mut self, style: TextStyle) {
+        self.text_style = style;
+        if let Some(Mark::Note(n)) = self.selected_note.and_then(|i| self.marks.get_mut(i)) {
+            n.style = style;
+        }
+    }
+
+    /// Marco, origen del texto y texto ya armado de una nota, en pantalla.
+    fn note_geometry(&self, ctx: &egui::Context, n: &Note, canvas: Rect) -> (Rect, Pos2, Arc<egui::Galley>) {
+        let w_px = canvas.width();
+        let st = n.style;
+        let em = (st.size * w_px).max(1.0);
+        let galley = ctx.fonts_mut(|f| f.layout_no_wrap(n.text.clone(), marks::font_id(st.bold, em), st.color));
+        let pad = vec2(st.pad()[0], st.pad()[1]) * w_px;
+        let top_left = canvas.min + vec2(n.pos[0], n.pos[1]) * w_px;
+        let mut size = galley.size();
+        if n.text.is_empty() {
+            size.x = size.x.max(em * 0.5);
+        }
+        (Rect::from_min_size(top_left, size + pad * 2.0), top_left + pad, galley)
+    }
+
+    fn paint_marks(&self, ctx: &egui::Context, painter: &egui::Painter, canvas: Rect) {
+        let w_px = canvas.width();
+        for (i, m) in self.marks.iter().enumerate() {
+            match m {
+                Mark::Ink(ink) => {
+                    let sw = (ink.width * w_px).max(0.5);
+                    let pts: Vec<Pos2> = ink.points.iter().map(|q| canvas.min + vec2(q[0], q[1]) * w_px).collect();
+                    let stroke = Stroke::new(sw, ink.color);
+                    for pair in pts.windows(2) {
+                        painter.line_segment([pair[0], pair[1]], stroke);
+                    }
+                    // uniones y puntas redondas, como al exportar
+                    for pt in &pts {
+                        painter.circle_filled(*pt, sw / 2.0, ink.color);
+                    }
+                }
+                Mark::Note(n) => {
+                    let (frame, origin, galley) = self.note_geometry(ctx, n, canvas);
+                    if n.style.frame {
+                        painter.rect_filled(frame, n.style.radius() * w_px, n.style.frame_color);
+                    }
+                    if self.editing != Some(i) {
+                        painter.galley(origin, galley, n.style.color);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Caja de escritura encima del texto que se está editando.
+    fn note_editor(&mut self, ui: &mut egui::Ui, canvas: Rect, e: usize) {
+        let ctx = ui.ctx().clone();
+        let Some(Mark::Note(n)) = self.marks.get(e) else {
+            self.editing = None;
+            return;
+        };
+        let (_, origin, galley) = self.note_geometry(&ctx, n, canvas);
+        let st = n.style;
+        let em = (st.size * canvas.width()).max(1.0);
+        let font = marks::font_id(st.bold, em);
+        let ink = st.color;
+        let size = vec2(galley.size().x.max(em * 0.5) + 2.0, galley.size().y);
+        let id = egui::Id::unique(("nota", n.uid));
+        let mut layouter = |ui: &egui::Ui, buf: &dyn egui::TextBuffer, _wrap: f32| {
+            ui.ctx().fonts_mut(|f| f.layout_no_wrap(buf.as_str().to_owned(), font.clone(), ink))
+        };
+        let Some(Mark::Note(n)) = self.marks.get_mut(e) else { return };
+        let edit = egui::TextEdit::multiline(&mut n.text)
+            .id(id)
+            .frame(egui::Frame::NONE)
+            .margin(Margin::ZERO)
+            .desired_width(size.x)
+            .desired_rows(1)
+            .clip_text(false)
+            .layouter(&mut layouter);
+        let out = ui.put(Rect::from_min_size(origin, size), edit);
+        if std::mem::take(&mut self.focus_note) {
+            out.request_focus();
+        } else if !out.has_focus() {
+            self.finish_editing();
+        }
+    }
+
+    /// Dibujos y textos listos para exportar: las letras salen en el mismo lugar que en pantalla.
+    fn export_marks(&self, ctx: &egui::Context) -> Vec<ExportMark> {
+        const REF_EM: f32 = 200.0;
+        self.marks
+            .iter()
+            .filter_map(|m| match m {
+                Mark::Ink(ink) => Some(ExportMark::Ink {
+                    points: ink.points.clone(),
+                    color: ink.color.to_srgba_unmultiplied(),
+                    width: ink.width,
+                }),
+                Mark::Note(n) => {
+                    if n.text.trim().is_empty() {
+                        return None;
+                    }
+                    let st = n.style;
+                    let galley = ctx.fonts_mut(|f| f.layout_no_wrap(n.text.clone(), marks::font_id(st.bold, REF_EM), Color32::WHITE));
+                    let k = st.size / REF_EM;
+                    let pad = st.pad();
+                    let origin = [n.pos[0] + pad[0], n.pos[1] + pad[1]];
+                    let mut glyphs = Vec::new();
+                    for row in &galley.rows {
+                        for g in &row.row.glyphs {
+                            let at = row.pos + g.pos.to_vec2();
+                            glyphs.push((g.chr, [origin[0] + at.x * k, origin[1] + at.y * k]));
+                        }
+                    }
+                    let size = galley.size() * k;
+                    let frame = st.frame.then(|| {
+                        (
+                            [n.pos[0], n.pos[1], n.pos[0] + size.x + 2.0 * pad[0], n.pos[1] + size.y + 2.0 * pad[1]],
+                            st.radius(),
+                            st.frame_color.to_srgba_unmultiplied(),
+                        )
+                    });
+                    Some(ExportMark::Text { glyphs, em: st.size, bold: st.bold, color: st.color.to_srgba_unmultiplied(), frame })
+                }
+            })
+            .collect()
     }
 
     fn more_designs(&mut self) {
@@ -851,8 +1117,9 @@ impl EasyGrid {
         }
     }
 
-    fn export_job(&self, output: PathBuf) -> ExportJob {
+    fn export_job(&self, ctx: &egui::Context, output: PathBuf) -> ExportJob {
         ExportJob {
+            marks: self.export_marks(ctx),
             items: self
                 .photos
                 .iter()
@@ -886,7 +1153,7 @@ impl EasyGrid {
         if self.photos.is_empty() || self.exporting.is_some() || self.current_cells().is_empty() {
             return;
         }
-        let job = self.export_job(PathBuf::new());
+        let job = self.export_job(ctx, PathBuf::new());
         let total = job.items.len();
         let done = Arc::new(AtomicUsize::new(0));
         let (tx, rx) = channel();
@@ -922,7 +1189,7 @@ impl EasyGrid {
         if path.extension().is_none() {
             path.set_extension("png");
         }
-        let job = self.export_job(path);
+        let job = self.export_job(ctx, path);
         let done = Arc::new(AtomicUsize::new(0));
         let (tx, rx) = channel();
         let total = job.items.len();
@@ -984,7 +1251,7 @@ impl EasyGrid {
 
         // izquierda: marca y acciones de fotos
         let left = Rect::from_min_max(bar.min + vec2(18.0, 0.0), pos2(bar.center().x, bar.bottom()));
-        ui.scope_builder(UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)), |ui| {
+        let left_used = ui.scope_builder(UiBuilder::new().max_rect(left).layout(Layout::left_to_right(Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.x = 6.0;
             ui.label(egui::RichText::new("Easy Grid").font(theme::semibold(15.0)).color(p.text).extra_letter_spacing(-0.2));
             if !narrow {
@@ -1001,11 +1268,13 @@ impl EasyGrid {
             if w::icon_button(ui, &p, Icon::Trash, "Quitar todas las fotos", has).clicked() {
                 self.clear();
             }
-        });
+        })
+        .response
+        .rect;
 
         // derecha: tema, calidad, exportar y semáforo
         let right = Rect::from_min_max(pos2(bar.center().x, bar.top()), pos2(bar.right() - lights_w - 6.0, bar.bottom()));
-        ui.scope_builder(UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center)), |ui| {
+        let right_used = ui.scope_builder(UiBuilder::new().max_rect(right).layout(Layout::right_to_left(Align::Center)), |ui| {
             ui.spacing_mut().item_spacing.x = 8.0;
             let busy = self.exporting.is_some();
             let progress = |copy: bool| {
@@ -1035,21 +1304,37 @@ impl EasyGrid {
             if theme_btn.clicked() {
                 self.toggle_theme(&ctx, theme_btn.rect.center());
             }
-        });
+        })
+        .response
+        .rect;
 
-        // centro: formato del lienzo
+        // centro: formato del lienzo y, aparte, pincel y texto; el conjunto va centrado
+        // (si la ventana es angosta, se corre lo justo para no pisar los lados)
         let mut labels: Vec<&str> = CANVAS_PRESETS.iter().map(|c| c.0).collect();
         labels.push(CUSTOM_LABEL);
         let selected = self.preset.unwrap_or(CANVAS_PRESETS.len());
-        let seg_w = 456.0;
-        let center = Rect::from_center_size(pos2(bar.center().x + if narrow { 20.0 } else { 0.0 }, bar.center().y), vec2(seg_w, 30.0));
+        let group_w = self.formats_w + TOOLS_GAP + TOOLS_W;
+        let x0 = (bar.center().x - group_w / 2.0).min(right_used.left() - 12.0 - group_w).max(left_used.right() + 12.0);
+        let y0 = bar.center().y - 15.0;
+        let formats = Rect::from_min_size(pos2(x0, y0), vec2(self.formats_w + 200.0, 30.0));
         let before = self.canvas_aspect();
-        ui.scope_builder(UiBuilder::new().max_rect(center).layout(Layout::left_to_right(Align::Center)), |ui| {
-            if let Some(i) = w::segmented(ui, &p, "formato", &labels, selected) {
-                self.preset = if i < CANVAS_PRESETS.len() { Some(i) } else { None };
-                self.auto_format = false;
-                self.fit_kind = None;
-            }
+        let used = ui
+            .scope_builder(UiBuilder::new().max_rect(formats).layout(Layout::left_to_right(Align::Center)), |ui| {
+                if let Some(i) = w::segmented(ui, &p, "formato", &labels, selected) {
+                    self.preset = if i < CANVAS_PRESETS.len() { Some(i) } else { None };
+                    self.auto_format = false;
+                    self.fit_kind = None;
+                }
+            })
+            .response
+            .rect;
+        if used.width() > 1.0 && (used.width() - self.formats_w).abs() > 0.5 {
+            self.formats_w = used.width();
+            ctx.request_repaint();
+        }
+        let tools = Rect::from_min_size(pos2(x0 + self.formats_w + TOOLS_GAP, y0), vec2(TOOLS_W, 30.0));
+        ui.scope_builder(UiBuilder::new().max_rect(tools).layout(Layout::left_to_right(Align::Center)), |ui| {
+            self.tools_group(ui, &p);
         });
         if (self.canvas_aspect() - before).abs() > 1e-4 {
             self.variants_dirty = true;
@@ -1070,6 +1355,80 @@ impl EasyGrid {
             let r = Rect::from_min_max(pos2(bar.left(), y - 1.0), pos2(bar.left() + bar.width() * t, y + 1.0));
             ui.painter().rect_filled(r, 0.0, p.blue);
         }
+    }
+
+    /// Pincel (con flecha para color y grosor) y Texto, en una píldora como la de formatos.
+    fn tools_group(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        let enabled = !self.photos.is_empty() || self.template.is_some();
+        if !enabled && self.tool != Tool::None {
+            self.set_tool(Tool::None);
+        }
+        let (rect, _) = ui.allocate_exact_size(vec2(TOOLS_W, 30.0), Sense::hover());
+        let id = ui.make_persistent_id("herramientas");
+        let pen = Rect::from_min_size(rect.min + vec2(2.0, 2.0), vec2(48.0, 26.0));
+        let chev = Rect::from_min_max(pos2(pen.right() - 16.0, pen.top()), pen.max);
+        let pen_main = Rect::from_min_max(pen.min, pos2(chev.left(), pen.bottom()));
+        let text = Rect::from_min_size(pos2(pen.right(), pen.top()), vec2(34.0, 26.0));
+        let sense = if enabled { Sense::click() } else { Sense::hover() };
+        let r_pen = ui.interact(pen_main, id.with("pincel"), sense).on_hover_text("Pincel: dibuja sobre el collage");
+        let r_chev = ui.interact(chev, id.with("pincel-opciones"), sense).on_hover_text("Color y grosor del pincel");
+        let r_text = ui.interact(text, id.with("texto"), sense).on_hover_text("Texto: haz clic en el collage para escribir");
+
+        let painter = ui.painter();
+        painter.rect_filled(rect, 8.0, p.fill);
+        let on = match self.tool {
+            Tool::Brush => Some(pen),
+            Tool::Text => Some(text),
+            Tool::None => None,
+        };
+        for (r, resp, is_on) in [(pen, &r_pen, self.tool == Tool::Brush), (text, &r_text, self.tool == Tool::Text)] {
+            let hot = enabled && !is_on && (resp.hovered() || (r == pen && r_chev.hovered()));
+            if hot {
+                painter.rect_filled(r, 6.0, p.fill_hover);
+            }
+        }
+        if let Some(hl) = on {
+            painter.add(egui::Shadow { offset: [0, 1], blur: 3, spread: 0, color: Color32::from_black_alpha(30) }.as_shape(hl, 6));
+            painter.rect(hl, 6.0, p.segment_on, Stroke::new(0.5, p.text.gamma_multiply(0.08)), StrokeKind::Inside);
+        } else {
+            let x = pen.right();
+            painter.line_segment([pos2(x, rect.center().y - 7.0), pos2(x, rect.center().y + 7.0)], Stroke::new(1.0, p.text.gamma_multiply(0.14)));
+        }
+        let (fg, tip) = if enabled { (p.text, self.brush_color) } else { (p.text3, p.text3) };
+        let bg = if on == Some(pen) { p.segment_on } else { p.fill };
+        w::paint_pen(painter, Rect::from_center_size(pen_main.center() + vec2(1.0, 0.0), Vec2::splat(17.0)), fg, tip);
+        w::paint_icon(painter, Icon::ChevronDown, Rect::from_center_size(chev.center() - vec2(2.0, 0.0), Vec2::splat(12.0)), if enabled { p.text2 } else { p.text3 }, bg);
+        let bg = if on == Some(text) { p.segment_on } else { p.fill };
+        w::paint_icon(painter, Icon::Text, Rect::from_center_size(text.center(), Vec2::splat(15.0)), fg, bg);
+
+        if r_pen.clicked() {
+            self.set_tool(if self.tool == Tool::Brush { Tool::None } else { Tool::Brush });
+        }
+        if r_chev.clicked() && self.tool != Tool::Brush {
+            self.set_tool(Tool::Brush);
+        }
+        if r_text.clicked() {
+            self.set_tool(if self.tool == Tool::Text { Tool::None } else { Tool::Text });
+        }
+        egui::Popup::menu(&r_chev).width(252.0).gap(6.0).show(|ui| {
+            ui.add_space(4.0);
+            ui.label(egui::RichText::new("Pincel").font(theme::semibold(13.0)).color(p.text));
+            ui.add_space(6.0);
+            self.brush_options(ui, p);
+        });
+    }
+
+    /// Color y grosor del pincel (en el menú de la flecha y en el panel derecho).
+    fn brush_options(&mut self, ui: &mut egui::Ui, p: &Palette) {
+        if let Some(c) = color_row(ui, p, self.brush_color) {
+            self.brush_color = c;
+        }
+        ui.add_space(4.0);
+        w::separator(ui, p);
+        w::row(ui, p, "Grosor", |ui| {
+            ui.add_sized(vec2(30.0, 20.0), egui::Label::new(egui::RichText::new(format!("{:.0}", self.brush_px)).color(p.text2)));
+            w::slider(ui, p, &mut self.brush_px, 2.0..=40.0, 104.0);
+        });
     }
 
     // ------------------------------------------------------------------ barra lateral
@@ -1354,26 +1713,117 @@ impl EasyGrid {
                 }
             });
 
-            w::section(ui, &p, "Foto");
-            match self.selected.filter(|&i| i < self.photos.len()) {
-                None => {
-                    w::group(ui, &p, |ui| {
-                        ui.add_space(8.0);
-                        ui.label(egui::RichText::new("Elige una foto del collage para encuadrarla, girarla o quitarla.").color(p.text2));
-                        ui.add_space(8.0);
+            let hints: &[&str] = if self.tool == Tool::Brush {
+                w::section(ui, &p, "Pincel");
+                w::group(ui, &p, |ui| {
+                    ui.add_space(6.0);
+                    self.brush_options(ui, &p);
+                    if self.marks.iter().any(|m| matches!(m, Mark::Ink(_))) {
+                        w::separator(ui, &p);
+                        ui.add_space(4.0);
+                        ui.vertical_centered(|ui| {
+                            if w::text_button(ui, "Borrar todos los dibujos", p.red).clicked() {
+                                self.finish_editing();
+                                self.marks.retain(|m| !matches!(m, Mark::Ink(_)));
+                                self.selected_note = None;
+                            }
+                        });
+                        ui.add_space(4.0);
+                    }
+                });
+                &[
+                    "Arrastra sobre el collage para dibujar.",
+                    "Ctrl+Z deshace el último trazo.",
+                    "Esc o el mismo botón vuelve a mover fotos.",
+                ]
+            } else if self.tool == Tool::Text || self.selected_note.is_some() {
+                w::section(ui, &p, "Texto");
+                let mut st = self.current_text_style();
+                let before = st;
+                let mut remove = false;
+                w::group(ui, &p, |ui| {
+                    w::row(ui, &p, "Negrita", |ui| {
+                        w::switch(ui, &p, &mut st.bold);
                     });
+                    w::separator(ui, &p);
+                    w::row(ui, &p, "Marco", |ui| {
+                        if w::switch(ui, &p, &mut st.frame).on_hover_text("Un fondo sólido detrás del texto para que resalte").changed()
+                            && st.frame
+                            && st.frame_color == st.color
+                        {
+                            // un marco del mismo color que la letra la taparía
+                            st.frame_color = marks::contrast(st.color);
+                        }
+                    });
+                    w::separator(ui, &p);
+                    let mut px = st.size * REF_WIDTH;
+                    w::row(ui, &p, "Tamaño", |ui| {
+                        ui.add_sized(vec2(30.0, 20.0), egui::Label::new(egui::RichText::new(format!("{:.0}", px)).color(p.text2)));
+                        w::slider(ui, &p, &mut px, 16.0..=200.0, 104.0);
+                    });
+                    st.size = px / REF_WIDTH;
+                    w::separator(ui, &p);
+                    let caption = |ui: &mut egui::Ui, text: &str| {
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new(text).font(theme::regular(12.0)).color(p.text2));
+                        ui.add_space(2.0);
+                    };
+                    caption(ui, if st.frame { "Color de la letra" } else { "Color" });
+                    if let Some(c) = color_row(ui, &p, st.color) {
+                        st.color = c;
+                    }
+                    ui.add_space(6.0);
+                    if st.frame {
+                        w::separator(ui, &p);
+                        caption(ui, "Color del marco");
+                        if let Some(c) = color_row(ui, &p, st.frame_color) {
+                            st.frame_color = c;
+                        }
+                        ui.add_space(6.0);
+                    }
+                    if self.selected_note.is_some() {
+                        w::separator(ui, &p);
+                        ui.add_space(4.0);
+                        ui.vertical_centered(|ui| remove = w::text_button(ui, "Quitar texto", p.red).clicked());
+                        ui.add_space(4.0);
+                    }
+                });
+                if st != before {
+                    self.apply_text_style(st);
                 }
-                Some(i) => self.photo_group(ui, &p, i),
-            }
+                if remove {
+                    if let Some(i) = self.selected_note {
+                        self.remove_mark(i);
+                    }
+                }
+                &[
+                    "Haz clic en el collage para escribir; Intro baja de línea.",
+                    "Marco pone un fondo sólido detrás del texto, con su propio color.",
+                    "Arrastra un texto para moverlo; doble clic para editarlo; Supr lo quita.",
+                ]
+            } else {
+                w::section(ui, &p, "Foto");
+                match self.selected.filter(|&i| i < self.photos.len()) {
+                    None => {
+                        w::group(ui, &p, |ui| {
+                            ui.add_space(8.0);
+                            ui.label(egui::RichText::new("Elige una foto del collage para encuadrarla, girarla o quitarla.").color(p.text2));
+                            ui.add_space(8.0);
+                        });
+                    }
+                    Some(i) => self.photo_group(ui, &p, i),
+                }
+                &[
+                    "Ctrl+V pega la imagen copiada (por ejemplo, un recorte).",
+                    "Copiar (o Ctrl+C) deja el collage listo para pegarlo donde quieras.",
+                    "Arrastra una foto para moverla dentro de su espacio; suéltala sobre otra para intercambiarlas.",
+                    "La rueda del ratón hace zoom para tener más margen al moverla.",
+                    "Pincel y Texto (arriba) dibujan y escriben sobre el collage; Ctrl+Z deshace.",
+                ]
+            };
 
             ui.add_space(16.0);
-            for hint in [
-                "Ctrl+V pega la imagen copiada (por ejemplo, un recorte).",
-                "Copiar (o Ctrl+C) deja el collage listo para pegarlo donde quieras.",
-                "Arrastra una foto para moverla dentro de su espacio; suéltala sobre otra para intercambiarlas.",
-                "La rueda del ratón hace zoom para tener más margen al moverla.",
-                "Doble clic devuelve el encuadre original.",
-            ] {
+            for &hint in hints {
                 ui.label(egui::RichText::new(hint).font(theme::regular(12.0)).color(p.text3));
                 ui.add_space(2.0);
             }
@@ -1504,80 +1954,193 @@ impl EasyGrid {
         let hovered = pointer.and_then(|pt| cells.iter().position(|r| r.contains(pt)));
         // espacios de la plantilla que todavía no tienen foto
         let slots: Vec<Rect> = self.template_cells.iter().skip(self.photos.len()).map(|c| cell_rect(canvas.min, scale, c)).collect();
-        let hovered_slot = pointer.and_then(|pt| slots.iter().position(|r| r.contains(pt)));
         let mut pick = false;
 
-        // --- interacción
+        // --- dibujos y textos: van antes que las fotos
+        let w_px = canvas.width();
+        let to_canvas = |pt: Pos2| [(pt.x - canvas.min.x) / w_px, (pt.y - canvas.min.y) / w_px];
+        let hovered_note = if self.tool == Tool::Brush {
+            None
+        } else {
+            pointer.and_then(|pt| {
+                self.marks.iter().enumerate().rev().find_map(|(i, m)| match m {
+                    Mark::Note(n) if self.note_geometry(&ctx, n, canvas).0.contains(pt) => Some(i),
+                    _ => None,
+                })
+            })
+        };
+        let typing = ctx.egui_wants_keyboard_input();
+        let mut photos_active = false;
+        match self.tool {
+            Tool::Brush => {
+                if resp.drag_started_by(PointerButton::Primary) {
+                    if let Some(pt) = ui.input(|i| i.pointer.press_origin()).or(pointer) {
+                        self.marks.push(Mark::Ink(Ink { points: vec![to_canvas(pt)], color: self.brush_color, width: self.brush_px / REF_WIDTH }));
+                        self.drawing = true;
+                    }
+                }
+                if self.drawing {
+                    if let (Some(pt), Some(Mark::Ink(ink))) = (pointer, self.marks.last_mut()) {
+                        let q = to_canvas(pt);
+                        let last = ink.points[ink.points.len() - 1];
+                        if (q[0] - last[0]).hypot(q[1] - last[1]) * w_px > 1.5 {
+                            ink.points.push(q);
+                        }
+                    }
+                    if resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down()) {
+                        self.drawing = false;
+                    }
+                } else if resp.clicked() {
+                    // un clic deja un punto
+                    if let Some(pt) = pointer {
+                        self.marks.push(Mark::Ink(Ink { points: vec![to_canvas(pt)], color: self.brush_color, width: self.brush_px / REF_WIDTH }));
+                    }
+                }
+            }
+            Tool::Text => {
+                if resp.drag_started_by(PointerButton::Primary) {
+                    if let Some(i) = hovered_note {
+                        self.select_note(i);
+                        self.note_drag = self.selected_note;
+                    }
+                } else if resp.clicked() {
+                    if self.editing.is_some() {
+                        // el primer clic afuera solo termina de escribir
+                        self.finish_editing();
+                    } else if let Some(i) = hovered_note {
+                        self.start_editing(i);
+                    } else if let Some(pt) = pointer {
+                        self.new_note(to_canvas(pt));
+                    }
+                }
+            }
+            Tool::None => {
+                let on_note = hovered_note.filter(|_| self.drag.is_none());
+                if let Some(i) = on_note {
+                    if resp.drag_started_by(PointerButton::Primary) {
+                        self.select_note(i);
+                        self.note_drag = self.selected_note;
+                    } else if resp.double_clicked() {
+                        self.start_editing(i);
+                    } else if resp.clicked() {
+                        self.select_note(i);
+                    }
+                }
+                photos_active = on_note.is_none() && self.note_drag.is_none();
+                if photos_active && (resp.clicked() || resp.drag_started()) {
+                    self.finish_editing();
+                    self.selected_note = None;
+                }
+            }
+        }
+        if let Some(i) = self.note_drag {
+            let d = resp.drag_delta() / w_px;
+            if let Some(Mark::Note(n)) = self.marks.get_mut(i) {
+                n.pos[0] += d.x;
+                n.pos[1] += d.y;
+            }
+            if resp.drag_stopped() || !ui.input(|i| i.pointer.any_down()) {
+                self.note_drag = None;
+            }
+        }
+        if !typing {
+            let (del, esc, undo) = ui.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Delete) || i.key_pressed(egui::Key::Backspace),
+                    i.key_pressed(egui::Key::Escape),
+                    i.modifiers.command && i.key_pressed(egui::Key::Z),
+                )
+            });
+            if undo {
+                self.undo_mark();
+            }
+            if let Some(i) = self.selected_note {
+                if del {
+                    self.remove_mark(i);
+                } else if esc {
+                    self.selected_note = None;
+                }
+            } else if esc && self.tool != Tool::None {
+                self.set_tool(Tool::None);
+            }
+        }
+        // con una herramienta o sobre un texto, las fotos no reaccionan al puntero
+        let hovered = if photos_active { hovered } else { self.drag.and(hovered) };
+        let hovered_slot = if photos_active { pointer.and_then(|pt| slots.iter().position(|r| r.contains(pt))) } else { None };
+
+        // --- interacción con las fotos
         let ctrl = ui.input(|i| i.modifiers.ctrl || i.modifiers.command);
-        // Como en Canva: arrastrar una foto la mueve dentro de su espacio; llevarla
-        // sobre otra foto las intercambia. Clic derecho o Ctrl + arrastrar solo encuadra.
-        if resp.drag_started_by(PointerButton::Primary) || resp.drag_started_by(PointerButton::Secondary) {
-            if let Some(from) = hovered {
-                let can_swap = resp.drag_started_by(PointerButton::Primary) && !ctrl;
-                let start = self.photos[from].framing;
-                self.drag = Some(Drag { from, mode: DragMode::Pan, start, can_swap });
-                self.selected = Some(from);
+        if photos_active {
+            // Como en Canva: arrastrar una foto la mueve dentro de su espacio; llevarla
+            // sobre otra foto las intercambia. Clic derecho o Ctrl + arrastrar solo encuadra.
+            if resp.drag_started_by(PointerButton::Primary) || resp.drag_started_by(PointerButton::Secondary) {
+                if let Some(from) = hovered {
+                    let can_swap = resp.drag_started_by(PointerButton::Primary) && !ctrl;
+                    let start = self.photos[from].framing;
+                    self.drag = Some(Drag { from, mode: DragMode::Pan, start, can_swap });
+                    self.selected = Some(from);
+                }
             }
-        }
-        if let Some(mut d) = self.drag {
-            if d.from < self.photos.len() {
-                if d.can_swap {
-                    // pasar el borde por poco no cuenta: hay que entrar de verdad en la otra foto
-                    let over_other = pointer.is_some_and(|pt| {
-                        cells.iter().enumerate().any(|(j, c)| j != d.from && c.shrink((c.width().min(c.height()) * 0.15).min(16.0)).contains(pt))
-                    });
-                    let home = pointer.is_some_and(|pt| cells[d.from].contains(pt));
-                    if d.mode == DragMode::Pan && over_other {
-                        d.mode = DragMode::Swap;
-                        self.photos[d.from].framing = d.start;
-                    } else if d.mode == DragMode::Swap && home {
-                        d.mode = DragMode::Pan;
+            if let Some(mut d) = self.drag {
+                if d.from < self.photos.len() {
+                    if d.can_swap {
+                        // pasar el borde por poco no cuenta: hay que entrar de verdad en la otra foto
+                        let over_other = pointer.is_some_and(|pt| {
+                            cells.iter().enumerate().any(|(j, c)| j != d.from && c.shrink((c.width().min(c.height()) * 0.15).min(16.0)).contains(pt))
+                        });
+                        let home = pointer.is_some_and(|pt| cells[d.from].contains(pt));
+                        if d.mode == DragMode::Pan && over_other {
+                            d.mode = DragMode::Swap;
+                            self.photos[d.from].framing = d.start;
+                        } else if d.mode == DragMode::Swap && home {
+                            d.mode = DragMode::Pan;
+                        }
+                    }
+                    if d.mode == DragMode::Pan {
+                        let delta = resp.drag_delta();
+                        let r = cells[d.from];
+                        let a = self.photos[d.from].aspect();
+                        self.photos[d.from].framing.pan([delta.x, delta.y], [r.width(), r.height()], a);
+                    }
+                    self.drag = Some(d);
+                }
+                if resp.drag_stopped() {
+                    if d.mode == DragMode::Swap {
+                        if let Some(to) = hovered.filter(|&t| t != d.from) {
+                            self.swap_photos(d.from, to);
+                            self.selected = Some(to);
+                        }
+                    }
+                    self.drag = None;
+                }
+            }
+            if resp.clicked() {
+                self.selected = hovered;
+                pick = hovered.is_none() && hovered_slot.is_some();
+            }
+            if resp.double_clicked() {
+                if let Some(i) = hovered {
+                    self.photos[i].framing = Framing::default();
+                }
+            }
+            if resp.hovered() {
+                if let Some(i) = hovered {
+                    let scroll = ui.input(|inp| inp.smooth_scroll_delta.y);
+                    if scroll.abs() > 0.0 {
+                        let f = &mut self.photos[i].framing;
+                        f.zoom = (f.zoom * (scroll * 0.003).exp()).clamp(1.0, MAX_ZOOM);
                     }
                 }
-                if d.mode == DragMode::Pan {
-                    let delta = resp.drag_delta();
-                    let r = cells[d.from];
-                    let a = self.photos[d.from].aspect();
-                    self.photos[d.from].framing.pan([delta.x, delta.y], [r.width(), r.height()], a);
+            }
+            if let Some(i) = self.selected {
+                let typing = ctx.memory(|m| m.focused().is_some());
+                if !typing && ui.input(|inp| inp.key_pressed(egui::Key::Delete) || inp.key_pressed(egui::Key::Backspace)) {
+                    self.remove_photo(i);
+                    return;
                 }
-                self.drag = Some(d);
-            }
-            if resp.drag_stopped() {
-                if d.mode == DragMode::Swap {
-                    if let Some(to) = hovered.filter(|&t| t != d.from) {
-                        self.swap_photos(d.from, to);
-                        self.selected = Some(to);
-                    }
+                if ui.input(|inp| inp.key_pressed(egui::Key::Escape)) {
+                    self.selected = None;
                 }
-                self.drag = None;
-            }
-        }
-        if resp.clicked() {
-            self.selected = hovered;
-            pick = hovered.is_none() && hovered_slot.is_some();
-        }
-        if resp.double_clicked() {
-            if let Some(i) = hovered {
-                self.photos[i].framing = Framing::default();
-            }
-        }
-        if resp.hovered() {
-            if let Some(i) = hovered {
-                let scroll = ui.input(|inp| inp.smooth_scroll_delta.y);
-                if scroll.abs() > 0.0 {
-                    let f = &mut self.photos[i].framing;
-                    f.zoom = (f.zoom * (scroll * 0.003).exp()).clamp(1.0, MAX_ZOOM);
-                }
-            }
-        }
-        if let Some(i) = self.selected {
-            let typing = ctx.memory(|m| m.focused().is_some());
-            if !typing && ui.input(|inp| inp.key_pressed(egui::Key::Delete) || inp.key_pressed(egui::Key::Backspace)) {
-                self.remove_photo(i);
-                return;
-            }
-            if ui.input(|inp| inp.key_pressed(egui::Key::Escape)) {
-                self.selected = None;
             }
         }
 
@@ -1638,6 +2201,36 @@ impl EasyGrid {
             ctx.set_cursor_icon(CursorIcon::PointingHand);
         }
 
+        // dibujos y textos encima de todo, recortados al collage
+        self.paint_marks(&ctx, &ui.painter_at(canvas), canvas);
+        for (i, m) in self.marks.iter().enumerate() {
+            let Mark::Note(n) = m else { continue };
+            let r = self.note_geometry(&ctx, n, canvas).0.expand(3.0);
+            if self.selected_note == Some(i) || self.editing == Some(i) {
+                painter.rect_stroke(r, 5.0, Stroke::new(1.5, p.blue), StrokeKind::Outside);
+            } else if hovered_note == Some(i) {
+                painter.rect_stroke(r, 5.0, Stroke::new(1.0, p.blue.gamma_multiply(0.6)), StrokeKind::Outside);
+            }
+        }
+        match self.tool {
+            Tool::Brush => {
+                if let Some(pt) = pointer.filter(|_| resp.hovered() || self.drawing) {
+                    // el pincel se ve del tamaño y color con que va a pintar
+                    let r = (self.brush_px / REF_WIDTH * w_px / 2.0).max(1.5);
+                    painter.circle_stroke(pt, r + 0.5, Stroke::new(1.0, Color32::from_black_alpha(120)));
+                    painter.circle_stroke(pt, r, Stroke::new(1.0, self.brush_color));
+                    ctx.set_cursor_icon(CursorIcon::Crosshair);
+                }
+            }
+            Tool::Text if resp.hovered() => {
+                ctx.set_cursor_icon(if self.note_drag.is_some() { CursorIcon::Grabbing } else if hovered_note.is_some() { CursorIcon::Move } else { CursorIcon::Text });
+            }
+            Tool::None if hovered_note.is_some() || self.note_drag.is_some() => {
+                ctx.set_cursor_icon(if self.note_drag.is_some() { CursorIcon::Grabbing } else { CursorIcon::Move });
+            }
+            _ => {}
+        }
+
         // destino del intercambio: respuesta inmediata, va pegada al puntero
         if let (true, Some(h)) = (swapping, hovered) {
             painter.rect_stroke(cells[h], radius, Stroke::new(3.0, p.blue), StrokeKind::Inside);
@@ -1652,6 +2245,10 @@ impl EasyGrid {
             ctx.set_cursor_icon(CursorIcon::Grabbing);
         } else if matches!(self.drag, Some(Drag { mode: DragMode::Pan, .. })) {
             ctx.set_cursor_icon(CursorIcon::Move);
+        }
+
+        if let Some(e) = self.editing {
+            self.note_editor(ui, canvas, e);
         }
 
         self.overlays(ui, area, &p);
@@ -1968,6 +2565,20 @@ fn paint_background(painter: &egui::Painter, r: Rect, c: Color32, radius: f32) {
 }
 
 /// Gris de los espacios vacíos de una plantilla: oscuro sobre fondos claros y al revés.
+/// Fila de muestras de color del pincel y del texto. Devuelve la tocada.
+fn color_row(ui: &mut egui::Ui, p: &Palette, current: Color32) -> Option<Color32> {
+    let mut picked = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 1.0;
+        for (c, name) in marks::COLORS.iter().zip(marks::COLOR_NAMES) {
+            if w::swatch(ui, p, *c, *c == current).on_hover_text(name).clicked() {
+                picked = Some(*c);
+            }
+        }
+    });
+    picked
+}
+
 fn slot_fill(bg: Color32) -> Color32 {
     let [r, g, b, a] = bg.to_srgba_unmultiplied();
     let light = a < 255 || 0.299 * r as f32 + 0.587 * g as f32 + 0.114 * b as f32 > 140.0;
