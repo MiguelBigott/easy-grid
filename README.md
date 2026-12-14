@@ -41,12 +41,19 @@ desde Codex) y ofrece crear un acceso directo en el escritorio.
   - Clic derecho + arrastrar (o Ctrl + arrastrar) → solo mover, nunca intercambiar.
   - Rueda del ratón → zoom. Doble clic → reiniciar encuadre. Supr → quitar la foto.
   - Panel derecho: girar, espejo, mover antes/después, zoom, quitar.
+- **Pincel** (barra superior, junto a los formatos): dibuja líneas de colores sobre el collage,
+  como en *Recortes*. La flecha del botón elige color (8) y grosor; Ctrl+Z deshace el último
+  trazo y el panel derecho tiene «Borrar todos los dibujos».
+- **Texto** (al lado del pincel): clic en cualquier parte del collage y escribe. Opciones:
+  negrita, tamaño, color y un marco sólido detrás para resaltarlo, con su propio color.
+  Arrastra un texto para moverlo, doble clic para editarlo y Supr para quitarlo. La letra es
+  Segoe UI, la de Windows.
 - **Exportar** en PNG o JPG, y **Copiar** (botón junto a Exportar, o Ctrl+C) para pegar el
   collage en WhatsApp, Instagram web, un correo, etc. Los dos salen siempre en **máxima
   calidad**: el tamaño se calcula para que ninguna foto se achique (la de más detalle queda
   píxel por píxel), a partir de las originales a resolución completa, con un mínimo de 1080 px
   de ancho y un máximo de 8192 px por lado. El JPG va con calidad 100; el PNG no pierde nada.
-  El panel derecho muestra el tamaño final.
+  El panel derecho muestra el tamaño final. Los dibujos y textos salen igual, a esa misma calidad.
 
 ## Estilo
 
@@ -127,6 +134,7 @@ Deja en `dist\` `EasyGrid.exe`, `EasyGrid-Setup-<versión>.exe`, las licencias y
 | `src/layout.rs` | Motor de diseños (cuadrícula, filas, columnas, mosaicos en árbol) |
 | `src/templates.rs` | Plantillas de cuadrícula (espacios fijos, como las de Canva) |
 | `src/photo.rs`  | Carga de fotos, EXIF, miniaturas, giros y encuadre |
+| `src/marks.rs` | Dibujos del pincel y textos (modelo, colores, letra) |
 | `src/export.rs` | Render a resolución completa y guardado PNG/JPG |
 | `src/app.rs`    | Interfaz: barra, diseños, lienzo e inspector |
 | `src/settings.rs` | Preferencias que se recuerdan (tema y bordes) |

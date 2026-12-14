@@ -160,7 +160,18 @@ pub fn install_fonts(ctx: &egui::Context) {
         fonts.families.insert(FontFamily::Proportional, prop);
         fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), bold);
     } else {
-        fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), fallbacks);
+        fonts.families.insert(FontFamily::Name(SEMIBOLD.into()), fallbacks.clone());
+    }
+
+    // letra de los textos del collage (la misma que se usa al exportar)
+    for (family, key, bold) in [(crate::marks::FAMILY, "nota-r", false), (crate::marks::FAMILY_BOLD, "nota-b", true)] {
+        let mut list = Vec::new();
+        if let Some(bytes) = crate::marks::font_bytes(bold) {
+            fonts.font_data.insert(key.into(), FontData::from_static(bytes).into());
+            list.push(key.to_string());
+        }
+        list.extend(fallbacks.iter().cloned());
+        fonts.families.insert(FontFamily::Name(family.into()), list);
     }
     ctx.set_fonts(fonts);
 }

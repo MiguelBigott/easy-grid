@@ -4,6 +4,7 @@
 mod app;
 mod export;
 mod layout;
+mod marks;
 mod motion;
 mod perf;
 mod photo;

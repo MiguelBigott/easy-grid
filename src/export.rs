@@ -16,8 +16,30 @@ pub struct ExportItem {
     pub framing: Framing,
 }
 
+/// Dibujo o texto ya resuelto para exportar, en unidades del ancho del lienzo.
+#[derive(Clone, Debug)]
+pub enum ExportMark {
+    Ink {
+        points: Vec<[f32; 2]>,
+        color: [u8; 4],
+        width: f32,
+    },
+    Text {
+        /// cada letra con su punto de partida sobre la línea base (de egui, igual que en pantalla)
+        glyphs: Vec<(char, [f32; 2])>,
+        /// tamaño de la letra
+        em: f32,
+        bold: bool,
+        color: [u8; 4],
+        /// marco: rectángulo [x0, y0, x1, y1], radio y color
+        frame: Option<([f32; 4], f32, [u8; 4])>,
+    },
+}
+
 pub struct ExportJob {
     pub items: Vec<ExportItem>,
+    /// dibujos y textos encima de las fotos, en orden
+    pub marks: Vec<ExportMark>,
     pub cells: Vec<Cell>,
     pub width: u32,
     pub canvas_aspect: f32,
@@ -97,7 +119,133 @@ pub fn render(job: &ExportJob, done: &AtomicUsize) -> Result<RgbaImage, String> 
         let (x, y, tile) = tile?;
         imageops::overlay(&mut canvas, &tile, x as i64, y as i64);
     }
+    draw_marks(&mut canvas, &job.marks, scale);
     Ok(canvas)
+}
+
+/// Pinta los trazos y textos encima del collage, con bordes suavizados.
+/// `scale` pasa de unidades del lienzo a píxeles.
+pub fn draw_marks(canvas: &mut RgbaImage, marks: &[ExportMark], scale: f32) {
+    use vello_cpu::color::AlphaColor;
+    use vello_cpu::kurbo::{Affine, BezPath, Cap, Join, RoundedRect, Shape, Stroke};
+    use vello_cpu::{PixmapMut, RasterizerSettings, RenderContext, RenderSettings, Resources, TargetInit};
+
+    let (w, h) = canvas.dimensions();
+    if marks.is_empty() || w == 0 || h == 0 || w > u16::MAX as u32 || h > u16::MAX as u32 {
+        return;
+    }
+    let s = scale as f64;
+    let color = |c: &[u8; 4]| AlphaColor::from_rgba8(c[0], c[1], c[2], c[3]);
+    let settings = RenderSettings { num_threads: 0, ..Default::default() };
+    let mut ctx = RenderContext::new_with(w as u16, h as u16, settings);
+    for mark in marks {
+        match mark {
+            ExportMark::Ink { points, color: c, width } => {
+                let Some(first) = points.first() else { continue };
+                let mut path = BezPath::new();
+                path.move_to((first[0] as f64 * s, first[1] as f64 * s));
+                if points.len() == 1 {
+                    // un clic: un punto redondo
+                    path.line_to((first[0] as f64 * s + 0.01, first[1] as f64 * s));
+                }
+                for p in &points[1..] {
+                    path.line_to((p[0] as f64 * s, p[1] as f64 * s));
+                }
+                ctx.set_paint(color(c));
+                ctx.set_stroke(Stroke::new(*width as f64 * s).with_caps(Cap::Round).with_join(Join::Round));
+                ctx.stroke_path(&path);
+            }
+            ExportMark::Text { glyphs, em, bold, color: c, frame } => {
+                if let Some((r, radius, fill)) = frame {
+                    let rect = RoundedRect::new(r[0] as f64 * s, r[1] as f64 * s, r[2] as f64 * s, r[3] as f64 * s, *radius as f64 * s);
+                    ctx.set_paint(color(fill));
+                    ctx.fill_path(&rect.to_path(0.1));
+                }
+                let path = text_path(glyphs, *em * scale, *bold, scale);
+                ctx.set_paint(color(c));
+                ctx.fill_path(&path);
+            }
+        }
+    }
+    ctx.set_transform(Affine::IDENTITY);
+    ctx.flush();
+
+    // vello trabaja en alfa premultiplicado
+    let raw: &mut [u8] = canvas.as_mut();
+    premultiply(raw, true);
+    if let Some(target) = PixmapMut::new(w as u16, h as u16, raw) {
+        let raster = RasterizerSettings { target_init: TargetInit::SrcOver, ..Default::default() };
+        ctx.render_with(target, &mut Resources::new(), raster);
+    }
+    premultiply(canvas.as_mut(), false);
+}
+
+/// Contorno de las letras como un solo trazado, en píxeles.
+fn text_path(glyphs: &[(char, [f32; 2])], em_px: f32, bold: bool, scale: f32) -> vello_cpu::kurbo::BezPath {
+    use skrifa::MetadataProvider;
+    use skrifa::instance::{LocationRef, Size};
+    use skrifa::outline::{DrawSettings, OutlinePen};
+    use vello_cpu::kurbo::BezPath;
+
+    struct Pen<'a> {
+        path: &'a mut BezPath,
+        x: f64,
+        y: f64,
+    }
+    impl OutlinePen for Pen<'_> {
+        fn move_to(&mut self, x: f32, y: f32) {
+            self.path.move_to((self.x + x as f64, self.y - y as f64));
+        }
+        fn line_to(&mut self, x: f32, y: f32) {
+            self.path.line_to((self.x + x as f64, self.y - y as f64));
+        }
+        fn quad_to(&mut self, cx: f32, cy: f32, x: f32, y: f32) {
+            self.path.quad_to((self.x + cx as f64, self.y - cy as f64), (self.x + x as f64, self.y - y as f64));
+        }
+        fn curve_to(&mut self, cx0: f32, cy0: f32, cx1: f32, cy1: f32, x: f32, y: f32) {
+            self.path.curve_to(
+                (self.x + cx0 as f64, self.y - cy0 as f64),
+                (self.x + cx1 as f64, self.y - cy1 as f64),
+                (self.x + x as f64, self.y - y as f64),
+            );
+        }
+        fn close(&mut self) {
+            self.path.close_path();
+        }
+    }
+
+    let mut path = BezPath::new();
+    let Some(bytes) = crate::marks::font_bytes(bold) else { return path };
+    let Ok(font) = skrifa::FontRef::new(bytes) else { return path };
+    let (charmap, outlines) = (font.charmap(), font.outline_glyphs());
+    for (ch, at) in glyphs {
+        if ch.is_whitespace() {
+            continue;
+        }
+        let Some(outline) = charmap.map(*ch).and_then(|id| outlines.get(id)) else { continue };
+        let mut pen = Pen { path: &mut path, x: (at[0] * scale) as f64, y: (at[1] * scale) as f64 };
+        let _ = outline.draw(DrawSettings::unhinted(Size::new(em_px), LocationRef::default()), &mut pen);
+    }
+    path
+}
+
+/// Pasa de RGBA normal a premultiplicado (`to = true`) o al revés.
+fn premultiply(raw: &mut [u8], to: bool) {
+    for px in raw.chunks_exact_mut(4) {
+        let a = px[3] as u32;
+        if a == 255 {
+            continue;
+        }
+        for c in &mut px[..3] {
+            *c = if to {
+                ((*c as u32 * a + 127) / 255) as u8
+            } else if a == 0 {
+                0
+            } else {
+                ((*c as u32 * 255 + a / 2) / a).min(255) as u8
+            };
+        }
+    }
 }
 
 /// Recorta la foto con su encuadre y la escala exactamente al tamaño de la celda.
@@ -180,6 +328,7 @@ mod tests {
         let vars = layout::variants(&aspects, &frame, 1, 3);
         for (vi, v) in vars.iter().enumerate() {
             let job = ExportJob {
+                marks: Vec::new(),
                 items: paths
                     .iter()
                     .map(|p| ExportItem { path: p.clone(), transform: Transform::default(), framing: Framing::default() })
@@ -246,6 +395,7 @@ mod tests {
         let width = max_quality_width(&sources, &cells, aspect);
         assert_eq!(width, 2 * pw);
         let job = ExportJob {
+            marks: Vec::new(),
             items: paths
                 .iter()
                 .map(|p| ExportItem { path: p.clone(), transform: Transform::default(), framing: Framing::default() })
@@ -272,6 +422,45 @@ mod tests {
                 .unwrap();
             assert!(worst <= 1, "la foto {i} cambió hasta {worst} niveles");
         }
+    }
+
+    /// Los trazos y los textos salen en el collage exportado, en su sitio y con su color.
+    #[test]
+    fn marks_are_drawn() {
+        let mut canvas = RgbaImage::from_pixel(1000, 500, Rgba([255, 255, 255, 255]));
+        let red = [255, 59, 48, 255];
+        let marks = vec![
+            // línea horizontal de 20 px de grosor a media altura de la mitad izquierda
+            ExportMark::Ink { points: vec![[0.05, 0.25], [0.45, 0.25]], color: red, width: 0.02 },
+            // texto con marco negro en la mitad derecha
+            ExportMark::Text {
+                glyphs: vec![('H', [0.6, 0.3]), ('I', [0.68, 0.3])],
+                em: 0.1,
+                bold: true,
+                color: [255, 255, 255, 255],
+                frame: Some(([0.55, 0.15, 0.95, 0.35], 0.02, [0, 0, 0, 255])),
+            },
+        ];
+        draw_marks(&mut canvas, &marks, 1000.0);
+        assert_eq!(canvas.get_pixel(250, 250).0, red, "centro del trazo");
+        assert_eq!(canvas.get_pixel(250, 200).0, [255, 255, 255, 255], "fuera del trazo");
+        assert_eq!(canvas.get_pixel(30, 250).0, [255, 255, 255, 255], "antes del extremo redondo");
+        assert_eq!(canvas.get_pixel(570, 340).0, [0, 0, 0, 255], "dentro del marco, sin letra");
+        if crate::marks::font_bytes(true).is_some() {
+            // la H: algún píxel blanco en su zona
+            let white = (600..660).flat_map(|x| (220..300).map(move |y| (x, y))).filter(|&(x, y)| canvas.get_pixel(x, y).0 == [255, 255, 255, 255]).count();
+            assert!(white > 200, "la letra se dibujó ({white} px)");
+        }
+        canvas.save(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("target/test-output/marcas.png")).ok();
+    }
+
+    /// Con fondo transparente, el trazo queda opaco y el resto sigue transparente.
+    #[test]
+    fn marks_keep_transparency() {
+        let mut canvas = RgbaImage::from_pixel(200, 100, Rgba([0, 0, 0, 0]));
+        draw_marks(&mut canvas, &[ExportMark::Ink { points: vec![[0.1, 0.25], [0.9, 0.25]], color: [0, 122, 255, 255], width: 0.05 }], 200.0);
+        assert_eq!(canvas.get_pixel(100, 50).0, [0, 122, 255, 255]);
+        assert_eq!(canvas.get_pixel(100, 5).0[3], 0);
     }
 }
 

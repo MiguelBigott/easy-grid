@@ -31,6 +31,8 @@ pub enum Icon {
     Minimize,
     Maximize,
     Restore,
+    Text,
+    ChevronDown,
 }
 
 /// Dibuja un ícono de línea centrado en `rect` (diseñado en una caja de 16 × 16).
@@ -154,7 +156,40 @@ pub fn paint_icon(painter: &Painter, icon: Icon, rect: Rect, color: Color32, bg:
             tri(p(-0.6, 0.6), p(-0.6, 4.4), p(-4.4, 0.6));
             tri(p(0.6, -0.6), p(0.6, -4.4), p(4.4, -0.6));
         }
+        Icon::Text => {
+            line(vec![p(-5.5, -4.0), p(-5.5, -6.0), p(5.5, -6.0), p(5.5, -4.0)]);
+            line(vec![p(0.0, -6.0), p(0.0, 6.0)]);
+            line(vec![p(-2.2, 6.0), p(2.2, 6.0)]);
+        }
+        Icon::ChevronDown => {
+            line(vec![p(-3.5, -1.8), p(0.0, 1.8), p(3.5, -1.8)]);
+        }
     }
+}
+
+/// Lápiz en diagonal con la punta del color del pincel (como en Recortes).
+pub fn paint_pen(painter: &Painter, rect: Rect, color: Color32, tip: Color32) {
+    let c = rect.center();
+    let s = rect.width().min(rect.height()) / 16.0;
+    let p = |x: f32, y: f32| c + vec2(x, y) * s;
+    let st = Stroke::new((1.5 * s).max(1.0), color);
+    // cuerpo: de la punta (abajo a la izquierda) a la goma (arriba a la derecha)
+    let (n, d) = (vec2(0.707, 0.707), vec2(0.707, -0.707));
+    let a = p(-2.6, 2.6).to_vec2();
+    let b = p(4.6, -4.6).to_vec2();
+    let half = 2.3 * s;
+    let body = vec![
+        (a + n * half).to_pos2(),
+        (b + n * half).to_pos2(),
+        (b - n * half).to_pos2(),
+        (a - n * half).to_pos2(),
+    ];
+    let tip_pt = (a - d * (3.4 * s)).to_pos2();
+    painter.add(Shape::convex_polygon(vec![(a + n * half).to_pos2(), tip_pt, (a - n * half).to_pos2()], tip, Stroke::NONE));
+    painter.add(Shape::Path(PathShape::closed_line(body, st)));
+    // goma
+    let band = b - d * (2.2 * s);
+    painter.line_segment([(band + n * half).to_pos2(), (band - n * half).to_pos2()], st);
 }
 
 // ------------------------------------------------------------------ píldoras y botones
