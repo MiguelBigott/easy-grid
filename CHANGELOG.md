@@ -3,6 +3,13 @@
 Todas las versiones siguen [Versionado Semántico](https://semver.org/lang/es/). Cada una tiene su
 etiqueta `vX.Y.Z` y su página en [Releases](../../releases).
 
+## [1.2.0] - 2026-12-13
+
+### Agregado
+- Pincel: dibuja líneas de colores sobre el collage, como en Recortes de Windows. Botón en la barra superior, junto a los formatos; la flecha elige color y grosor. Ctrl+Z deshace el último trazo.
+- Texto: clic en cualquier parte del collage para escribir. Opciones: negrita, tamaño, color de la letra y un marco sólido detrás, con su propio color, para resaltarlo. Se mueve arrastrando, se edita con doble clic y se quita con Supr.
+- Copiar y Exportar incluyen los dibujos y textos en máxima calidad, en el mismo lugar que en pantalla.
+
 ## [1.1.2] - 2026-12-08
 
 ### Cambiado
